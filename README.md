@@ -130,10 +130,6 @@ More detail: [`docs/design/modem.md`](docs/design/modem.md) and [`docs/design/ma
 
 ## Screenshots
 
-<p align="center">
-  <img src="docs/screens/3d-before-after.png" alt="Before and after the 3D look: chat, Game Hub, Ludo and arena" width="90%">
-</p>
-
 <table>
   <tr>
     <td width="50%"><img src="docs/screens/13-3d-chat.png" alt="Group chat"><br><sub><b>Group chat</b>: raised bubbles, lit avatars, the open chat lifted off the list</sub></td>
@@ -152,12 +148,6 @@ More detail: [`docs/design/modem.md`](docs/design/modem.md) and [`docs/design/ma
     <td><img src="docs/screens/18-3d-settings.png" alt="Settings"><br><sub><b>Settings</b>: panels swing open like a door</sub></td>
   </tr>
 </table>
-
-<details>
-<summary>Earlier looks</summary>
-<br>
-<p align="center"><img src="docs/screens/ui-before-after.png" alt="The first modern UI refresh, before and after" width="90%"></p>
-</details>
 
 ---
 
