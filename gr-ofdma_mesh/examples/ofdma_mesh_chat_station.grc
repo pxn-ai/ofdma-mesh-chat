@@ -1,0 +1,238 @@
+options:
+  parameters: {author: '', catch_exceptions: 'True', category: '[GRC Hier Blocks]', cmake_opt: '', comment: '',
+    copyright: '', description: 'One station of the OFDMA mesh with the MAC, for the chat app and the
+      Game Hub. Run one per station with its own Station ID; apps connect to tcp://127.0.0.1:56100+ID.
+      With Radio = fake, start the Fake Air hub flowgraph first.', gen_cmake: 'On', gen_linking: dynamic,
+    generate_options: qt_gui, hier_block_src_path: '.:', id: ofdma_mesh_chat_station, max_nouts: '0',
+    output_language: python, placement: '(0,0)', qt_qss_theme: '', realtime_scheduling: '', run: 'True',
+    run_command: '{python} -u {filename}', run_options: prompt, sizing_mode: fixed, thread_safe_setters: '',
+    title: OFDMA mesh station with MAC, window_size: '(1000,1000)'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [8, 8]
+    rotation: 0
+    state: enabled
+blocks:
+- name: station_id
+  id: parameter
+  parameters: {alias: '', comment: '', hide: none, label: Station ID, short_id: i, type: intx, value: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [200, 8]
+    rotation: 0
+    state: enabled
+- name: radio
+  id: parameter
+  parameters: {alias: '', comment: '', hide: none, label: Radio (real or fake), short_id: r, type: str,
+    value: fake}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [312, 8]
+    rotation: 0
+    state: enabled
+- name: uri
+  id: parameter
+  parameters: {alias: '', comment: '', hide: none, label: E200 IIO URI, short_id: u, type: str, value: 'ip:192.168.1.10'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [448, 8]
+    rotation: 0
+    state: enabled
+- name: hub
+  id: parameter
+  parameters: {alias: '', comment: '', hide: none, label: Fake Air host, short_id: '', type: str, value: 127.0.0.1}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [592, 8]
+    rotation: 0
+    state: enabled
+- name: base_port
+  id: parameter
+  parameters: {alias: '', comment: '', hide: none, label: Fake Air base port, short_id: '', type: intx,
+    value: '55500'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [728, 8]
+    rotation: 0
+    state: enabled
+- name: app_port
+  id: parameter
+  parameters: {alias: '', comment: '', hide: none, label: App port (-1 = 56100 + ID), short_id: a, type: intx,
+    value: '-1'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [840, 8]
+    rotation: 0
+    state: enabled
+- name: fs
+  id: variable
+  parameters: {comment: '', value: 1.92e6}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [8, 136]
+    rotation: 0
+    state: enabled
+- name: fc
+  id: variable
+  parameters: {comment: '', value: 2.45e9}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [8, 200]
+    rotation: 0
+    state: enabled
+- name: duplex
+  id: variable_qtgui_chooser
+  parameters: {comment: '', gui_hint: '0,0,1,2', label: Duplex, label0: Auto (when a link needs half),
+    label1: Half duplex, label2: Full duplex, labels: '[]', num_opts: '3', option0: '''auto''', option1: '''on''',
+    option2: '''off''', options: '[0, 1, 2]', orient: Qt.QHBoxLayout, type: string, value: '''auto''',
+    widget: radio_buttons}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [200, 104]
+    rotation: 0
+    state: enabled
+- name: tx_att
+  id: variable_qtgui_range
+  parameters: {comment: Real E200 only, gui_hint: '1,0,1,2', label: TX attenuation (dB), min_len: '200',
+    orient: QtCore.Qt.Horizontal, rangeType: float, start: '0', step: '0.25', stop: '89.75', value: '10',
+    widget: counter_slider}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [616, 104]
+    rotation: 0
+    state: enabled
+- name: rx_gain
+  id: variable_qtgui_range
+  parameters: {comment: Real E200 only, gui_hint: '1,2,1,2', label: RX gain (dB), min_len: '200', orient: QtCore.Qt.Horizontal,
+    rangeType: float, start: '0', step: '1', stop: '73', value: '40', widget: counter_slider}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [776, 104]
+    rotation: 0
+    state: enabled
+- name: ofdma_mesh_e200_radio_0
+  id: ofdma_mesh_e200_radio
+  parameters: {affinity: '', alias: '', buffer_size: '8192', comment: '', fc: fc, fs: fs, hub_base_port: base_port,
+    hub_host: hub, maxoutbuf: '0', minoutbuf: '0', mode: radio, rf_bandwidth: 2.0e6, rx_gain_db: rx_gain,
+    rx_gain_mode: '"manual"', station_id: station_id, tx_attenuation_db: tx_att, uri: uri}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [48, 336]
+    rotation: 0
+    state: enabled
+- name: ofdma_mesh_mesh_phy_0
+  id: ofdma_mesh_mesh_phy
+  parameters: {affinity: '', alias: '', allow_coordinator: 'True', comment: 'Status every 0.1 s: the MAC
+      runs its timers on it', echo_delay: '-1', fc: fc, half_duplex: 'False', listen_time: '1.0', max_echo_delay: '196608',
+    maxoutbuf: '0', minoutbuf: '0', station_id: station_id, status_interval: '0.1'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [400, 312]
+    rotation: 0
+    state: enabled
+- name: ofdma_mesh_tb_decoder_0
+  id: ofdma_mesh_tb_decoder
+  parameters: {affinity: '', alias: '', comment: '', max_iterations: '20', maxoutbuf: '0', minoutbuf: '0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [744, 296]
+    rotation: 0
+    state: enabled
+- name: ofdma_mesh_mac_0
+  id: ofdma_mesh_mac
+  parameters: {affinity: '', alias: '', comment: '', maxoutbuf: '0', minoutbuf: '0', station_id: station_id,
+    depth: '2', app_port: app_port, app_host: 127.0.0.1, half_duplex: duplex, status_interval: '2.0'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [744, 416]
+    rotation: 0
+    state: enabled
+- name: ofdma_mesh_station_console_0
+  id: ofdma_mesh_station_console
+  parameters: {affinity: '', alias: '', comment: '', maxoutbuf: '0', minoutbuf: '0', prefix: '', show_log: 'True',
+    show_status: 'True'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [1040, 336]
+    rotation: 0
+    state: enabled
+- name: qtgui_freq_sink_x_0
+  id: qtgui_freq_sink_x
+  parameters: {affinity: '', alias: '', alpha1: '1.0', autoscale: 'False', average: '0.2', axislabels: 'True',
+    bw: fs, color1: '"blue"', comment: '', ctrlpanel: 'False', fc: fc, fftsize: '1024', freqhalf: 'True',
+    grid: 'True', gui_hint: '2,0,1,4', label: Relative Gain, label1: received, legend: 'False', maxoutbuf: '0',
+    minoutbuf: '0', name: '"Received band (5 sub-bands, one per station)"', nconnections: '1', norm_window: 'False',
+    showports: 'False', tr_chan: '0', tr_level: '0.0', tr_mode: qtgui.TRIG_MODE_FREE, tr_tag: '""', type: complex,
+    units: dB, update_time: '0.10', width1: '1', wintype: window.WIN_BLACKMAN_hARRIS, ymax: '0', ymin: '-120'}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [400, 488]
+    rotation: 0
+    state: enabled
+- name: qtgui_waterfall_sink_x_0
+  id: qtgui_waterfall_sink_x
+  parameters: {affinity: '', alias: '', alpha1: '1.0', axislabels: 'True', bw: fs, color1: '0', comment: '',
+    fc: fc, fftsize: '512', freqhalf: 'True', grid: 'False', gui_hint: '3,0,1,4', int_max: '0', int_min: '-100',
+    label1: '', legend: 'False', maxoutbuf: '0', minoutbuf: '0', name: '""', nconnections: '1', showports: 'False',
+    type: complex, update_time: '0.10', wintype: window.WIN_BLACKMAN_hARRIS}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [400, 600]
+    rotation: 0
+    state: enabled
+connections:
+- [ofdma_mesh_e200_radio_0, '0', ofdma_mesh_mesh_phy_0, '0']
+- [ofdma_mesh_e200_radio_0, '0', qtgui_freq_sink_x_0, '0']
+- [ofdma_mesh_e200_radio_0, '0', qtgui_waterfall_sink_x_0, '0']
+- [ofdma_mesh_mesh_phy_0, '0', ofdma_mesh_e200_radio_0, '0']
+- [ofdma_mesh_mesh_phy_0, log, ofdma_mesh_station_console_0, log]
+- [ofdma_mesh_mesh_phy_0, rx_job, ofdma_mesh_tb_decoder_0, job]
+- [ofdma_mesh_mesh_phy_0, tick, ofdma_mesh_mac_0, tick]
+- [ofdma_mesh_mesh_phy_0, rx_ctrl, ofdma_mesh_mac_0, rx_ctrl]
+- [ofdma_mesh_mesh_phy_0, status, ofdma_mesh_mac_0, status]
+- [ofdma_mesh_mesh_phy_0, tb_reject, ofdma_mesh_mac_0, reject]
+- [ofdma_mesh_tb_decoder_0, pdu, ofdma_mesh_mac_0, pdu]
+- [ofdma_mesh_tb_decoder_0, fail, ofdma_mesh_mac_0, fail]
+- [ofdma_mesh_mac_0, tx_tb, ofdma_mesh_mesh_phy_0, tx_tb]
+- [ofdma_mesh_mac_0, phy_ctrl, ofdma_mesh_mesh_phy_0, control]
+- [ofdma_mesh_mac_0, log, ofdma_mesh_station_console_0, log]
+- [ofdma_mesh_mac_0, mac_status, ofdma_mesh_station_console_0, mac]
+metadata: {file_format: 1, grc_version: 3.10.12.0}

@@ -1,0 +1,6 @@
+/*!
+ * \defgroup block GNU Radio OFDMA_MESH C++ Signal Processing Blocks
+ * \brief All C++ blocks that can be used from the OFDMA_MESH GNU Radio
+ *        module are listed here or in the subcategories below.
+ *
+ */

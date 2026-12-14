@@ -1,0 +1,106 @@
+id: ofdma_mesh_mac
+label: OFDMA Mesh MAC
+category: '[OFDMA Mesh]'
+flags: [ python ]
+
+parameters:
+-   id: station_id
+    label: Station ID
+    dtype: int
+    default: '0'
+-   id: depth
+    label: TBs ahead
+    dtype: int
+    default: '2'
+    hide: part
+-   id: app_port
+    label: App port (-1 = 56100 + ID, 0 = none)
+    dtype: int
+    default: '-1'
+-   id: app_host
+    label: Apps connect from
+    dtype: string
+    default: 127.0.0.1
+    options: [127.0.0.1, 0.0.0.0]
+    option_labels: ['This computer only', 'Any computer']
+-   id: half_duplex
+    label: Half duplex
+    dtype: string
+    default: auto
+    options: [auto, 'on', 'off']
+    option_labels: ['Auto (when a link needs it)', 'Always ask', 'Never']
+-   id: status_interval
+    label: Status every (s)
+    dtype: real
+    default: '1.0'
+
+inputs:
+-   domain: message
+    id: tick
+    optional: true
+-   domain: message
+    id: pdu
+    optional: true
+-   domain: message
+    id: fail
+    optional: true
+-   domain: message
+    id: rx_ctrl
+    optional: true
+-   domain: message
+    id: status
+    optional: true
+-   domain: message
+    id: reject
+    optional: true
+-   domain: message
+    id: app_in
+    optional: true
+
+outputs:
+-   domain: message
+    id: tx_tb
+    optional: true
+-   domain: message
+    id: phy_ctrl
+    optional: true
+-   domain: message
+    id: app_out
+    optional: true
+-   domain: message
+    id: events
+    optional: true
+-   domain: message
+    id: log
+    optional: true
+-   domain: message
+    id: mac_status
+    optional: true
+
+asserts:
+- ${ 0 <= station_id <= 4 }
+- ${ depth >= 1 }
+
+templates:
+    imports: from gnuradio import ofdma_mesh
+    make: ofdma_mesh.mac(station_id=${station_id}, depth=${depth}, app_port=${app_port}, app_host=${app_host}, half_duplex=${half_duplex}, status_interval=${status_interval})
+    callbacks:
+    - set_half_duplex_mode(${half_duplex})
+
+documentation: |-
+    The MAC of one station: reliable messages (selective-repeat ARQ), unreliable
+    messages (games), link adaptation (picks the MCS from what the receivers report)
+    and half duplex when a link needs it.
+
+    Connect it between the Mesh PHY and the TB Decoder:
+      PHY tick -> tick, PHY rx_ctrl -> rx_ctrl, PHY status -> status,
+      PHY tb_reject -> reject, decoder pdu -> pdu, decoder fail -> fail,
+      tx_tb -> PHY tx_tb, phy_ctrl -> PHY control.
+    Set the PHY's status interval to 0.1 s: the MAC runs its timers on it.
+
+    Apps (chat, Game Hub) connect over ZeroMQ to tcp://<host>:<app port>
+    (mac_client.py), or through the message ports: app_in takes
+    (dict(dest, port, reliable, lifetime), u8vector), app_out gives received
+    messages as (dict(src, port, reliable), u8vector), events gives
+    delivery and link events as dicts, mac_status a report every few seconds.
+file_format: 1

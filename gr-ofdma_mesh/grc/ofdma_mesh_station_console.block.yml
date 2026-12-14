@@ -1,0 +1,54 @@
+id: ofdma_mesh_station_console
+label: OFDMA Station Console
+category: '[OFDMA Mesh]'
+flags: [ python ]
+
+parameters:
+-   id: prefix
+    label: Line prefix
+    dtype: string
+    default: ''
+-   id: show_log
+    label: PHY log
+    dtype: bool
+    default: 'True'
+    options: ['False', 'True']
+    option_labels: ['Hide', 'Show']
+-   id: show_status
+    label: Status lines
+    dtype: bool
+    default: 'True'
+    options: ['False', 'True']
+    option_labels: ['Hide', 'Show']
+
+inputs:
+-   domain: message
+    id: log
+    optional: true
+-   domain: message
+    id: status
+    optional: true
+-   domain: message
+    id: stats
+    optional: true
+-   domain: message
+    id: mac
+    optional: true
+
+templates:
+    imports: from gnuradio import ofdma_mesh
+    make: ofdma_mesh.station_console(${prefix}, ${show_log}, ${show_status})
+
+documentation: |-
+    Prints a station's state to the console (the GRC output pane).
+
+    log in: the Mesh PHY's log port (sync, coordinator changes, loop delay, ...).
+    status in: the Mesh PHY's status port; prints one line per status message, e.g.
+      [st1 t=12.000s] synced to 0 | D=12345 cfo=+120 Hz | hears 0:25.1dB 2:24.3dB | sent 900 rx 0:880 2:875 fail 0 bad 0 0.95 Mb/s in
+    Lines start with the station's own clock (seconds of samples since it started).
+    stats in: the Link Test's stats port (adds the test counters to the line).
+    mac in: the MAC's mac_status port; prints one line per report, e.g.
+      [mac1 t=12.000s] full duplex | links 0:25.1dB mcs 27/25 | messages in 120, sent 80, failed 0 | TBs in 900, lost 2 | queued 0 B
+
+    Connected to the Fake Air hub's log and status ports, it prints the hub's lines.
+file_format: 1

@@ -1,0 +1,104 @@
+id: ofdma_mesh_fake_air
+label: Fake Air hub
+category: '[OFDMA Mesh]'
+flags: [ python, throttle ]
+
+parameters:
+-   id: n_stations
+    label: Stations
+    dtype: int
+    default: '5'
+-   id: base_port
+    label: Base port
+    dtype: int
+    default: '55500'
+-   id: bind_host
+    label: Listen on
+    dtype: string
+    default: '*'
+-   id: realtime
+    label: Real time
+    dtype: bool
+    default: 'True'
+    options: ['False', 'True']
+    option_labels: ['No (as fast as possible)', 'Yes']
+-   id: radius_m
+    label: Circle radius (m)
+    dtype: real
+    default: '2.5'
+-   id: ppm_max
+    label: Max clock error (ppm)
+    dtype: real
+    default: '2.0'
+-   id: tx_power_dbm
+    label: TX power (dBm, full scale)
+    dtype: real
+    default: '-10'
+-   id: self_isolation_db
+    label: TX-RX isolation (dB)
+    dtype: real
+    default: '30'
+-   id: multipath_taps
+    label: Multipath taps
+    dtype: int
+    default: '2'
+-   id: extra_loss_db
+    label: Extra path loss (dB)
+    dtype: real
+    default: '0'
+-   id: impairments
+    label: Radio impairments
+    dtype: bool
+    default: 'True'
+    options: ['False', 'True']
+    option_labels: ['Off (ideal)', 'On']
+-   id: seed
+    label: Seed
+    dtype: int
+    default: '1'
+    hide: part
+-   id: xs
+    label: X positions (m)
+    dtype: real_vector
+    default: '[]'
+    hide: part
+-   id: ys
+    label: Y positions (m)
+    dtype: real_vector
+    default: '[]'
+    hide: part
+-   id: status_interval
+    label: Status every (s)
+    dtype: real
+    default: '1.0'
+
+inputs:
+-   domain: message
+    id: control
+    optional: true
+
+outputs:
+-   domain: message
+    id: status
+    optional: true
+-   domain: message
+    id: log
+    optional: true
+
+asserts:
+- ${ 1 <= n_stations <= 5 }
+
+templates:
+    imports: from gnuradio import ofdma_mesh
+    make: ofdma_mesh.fake_air(n_stations=${n_stations}, base_port=${base_port}, bind_host=${bind_host}, realtime=${realtime}, radius_m=${radius_m}, ppm_max=${ppm_max}, tx_power_dbm=${tx_power_dbm}, self_isolation_db=${self_isolation_db}, multipath_taps=${multipath_taps}, extra_loss_db=${extra_loss_db}, impairments=${impairments}, seed=${seed}, xs=${xs}, ys=${ys}, status_interval=${status_interval})
+
+documentation: |-
+    The simulated air between up to five fake ANTSDR E200s: path loss from the station
+    positions, multipath, thermal noise, and each radio's clock error, phase noise, IQ
+    imbalance, PA and converters. Runs in real time and serves the stations over
+    ZeroMQ: station i sends TX to port base+2i and receives RX from base+2i+1.
+
+    Connect its log port to a Message Debug block (a block with no connections is not
+    started). control in: dict with station + power (bool) for an antenna on/off, or
+    from + to + loss_db for one link's path loss.
+file_format: 1

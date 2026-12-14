@@ -1,0 +1,435 @@
+/* -*- c++ -*- */
+/*
+ * Lock-step simulation of N station PHYs over Fake Air, without the GNU Radio
+ * scheduler. Used to test acquisition, coordinator election, loop delay
+ * measurement, alignment, link quality and failover deterministically.
+ *
+ *   qa_phy --quick                 short regression run (exit code 0 = pass)
+ *   qa_phy [options]               free run, prints statistics
+ *     --stations N  --seconds T  --mcs M (or -1 adaptive by SINR)  --ideal
+ *     --loss dB (extra loss on every link)  --hd  --failover  --seed S
+ *     --merge (two isolated groups form two networks, joined at 3 s)
+ *     --rejoin (the last station's antenna is off from 11 s to 12.5 s: it rejoins a
+ *               network whose frame counter has wrapped past 1024)
+ *     --ppm X (max clock error)  --taps L  --self dB  --verbose  --quiet
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#include <gnuradio/ofdma_mesh/air_core.h>
+#include <gnuradio/ofdma_mesh/frame.h>
+#include <gnuradio/ofdma_mesh/mcs.h>
+#include <gnuradio/ofdma_mesh/phy_core.h>
+#include <gnuradio/ofdma_mesh/tb.h>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+using namespace gr::ofdma_mesh;
+using cf = std::complex<float>;
+
+struct options {
+    int stations = 3;
+    double seconds = 4.0;
+    int mcs = 10;
+    bool ideal = false;
+    double loss = 0.0;
+    bool hd = false;
+    bool failover = false;
+    bool merge = false;
+    bool rejoin = false;
+    uint64_t seed = 7;
+    double ppm = 2.0;
+    int taps = 2;
+    double self_iso = 30.0;
+    bool verbose = false;
+    bool quiet = false;
+    bool quick = false;
+    double measure_from = 2.0;
+    bool hub_like = false; // oscillators drawn like the Fake Air hub's (fake_air seed = seed)
+    bool no_iq = false, no_pn = false, no_pa = false;
+    bool no_wl = false;    // switch the own-echo image canceller off
+    double agc_dbfs = 999; // override the AGC target
+    int adc_bits = 0;      // override the converters' resolution
+};
+
+// SINR thresholds (dB) for 10% BLER in AWGN with 996 data REs, from qa_codec --bler 400
+static const double k_thr[28] = { -5.0,  -3.25, -1.0,  0.75,  2.5,   4.5,   5.5,   6.25,  7.25,  8.25,
+                                  9.0,   10.0,  11.0,  12.0,  12.75, 13.5,  14.75, 15.5,  16.25, 17.75,
+                                  18.25, 19.0,  20.25, 21.0,  22.0,  23.25, 24.25, 24.75 };
+
+static std::vector<uint8_t> make_payload(int src, uint32_t counter, int nbytes)
+{
+    std::vector<uint8_t> p(nbytes);
+    uint64_t s = (uint64_t)src * 1000003ULL + counter * 7919ULL + 1;
+    for (int i = 0; i < nbytes; i++) {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        p[i] = (uint8_t)s;
+    }
+    p[0] = (uint8_t)(counter >> 24);
+    p[1] = (uint8_t)(counter >> 16);
+    p[2] = (uint8_t)(counter >> 8);
+    p[3] = (uint8_t)counter;
+    p[4] = (uint8_t)src;
+    return p;
+}
+
+struct link_stats {
+    int sent = 0, ok = 0, fail = 0, wrong = 0;
+    double sinr_sum = 0;
+    int sinr_n = 0;
+};
+
+int main(int argc, char** argv)
+{
+    options o;
+    for (int a = 1; a < argc; a++) {
+        std::string s = argv[a];
+        auto next = [&]() { return a + 1 < argc ? argv[++a] : "0"; };
+        if (s == "--stations")
+            o.stations = std::atoi(next());
+        else if (s == "--seconds")
+            o.seconds = std::atof(next());
+        else if (s == "--mcs")
+            o.mcs = std::atoi(next());
+        else if (s == "--ideal")
+            o.ideal = true;
+        else if (s == "--loss")
+            o.loss = std::atof(next());
+        else if (s == "--hd")
+            o.hd = true;
+        else if (s == "--failover")
+            o.failover = true;
+        else if (s == "--merge")
+            o.merge = true;
+        else if (s == "--rejoin")
+            o.rejoin = true;
+        else if (s == "--seed")
+            o.seed = std::strtoull(next(), nullptr, 10);
+        else if (s == "--ppm")
+            o.ppm = std::atof(next());
+        else if (s == "--taps")
+            o.taps = std::atoi(next());
+        else if (s == "--self")
+            o.self_iso = std::atof(next());
+        else if (s == "--verbose")
+            o.verbose = true;
+        else if (s == "--quiet")
+            o.quiet = true;
+        else if (s == "--quick")
+            o.quick = true;
+        else if (s == "--from")
+            o.measure_from = std::atof(next());
+        else if (s == "--hub-like")
+            o.hub_like = true;
+        else if (s == "--no-iq")
+            o.no_iq = true;
+        else if (s == "--no-pn")
+            o.no_pn = true;
+        else if (s == "--no-pa")
+            o.no_pa = true;
+        else if (s == "--no-image-cancel")
+            o.no_wl = true;
+        else if (s == "--agc")
+            o.agc_dbfs = std::atof(next());
+        else if (s == "--bits")
+            o.adc_bits = std::atoi(next());
+    }
+    if (o.failover && o.seconds < 9)
+        o.seconds = 9;
+    // in a quick failover check, judge the network after station 0 has rejoined
+    if (o.failover && o.quick && o.measure_from < 7.0)
+        o.measure_from = 7.0;
+    if (o.merge && o.seconds < 12)
+        o.seconds = 12;
+    if (o.rejoin && o.seconds < 17)
+        o.seconds = 17;
+    if (o.rejoin && o.measure_from < 15.0)
+        o.measure_from = 15.0;
+    if (o.merge && o.measure_from < o.seconds - 2.5)
+        o.measure_from = o.seconds - 2.5;
+
+    const int N = o.stations;
+    air_config ac;
+    ac.n_stations = N;
+    ac.seed = o.seed;
+    ac.self_isolation_db = o.self_iso;
+    ac.multipath_taps = o.taps;
+    std::mt19937_64 rng(o.hub_like ? o.seed * 7919u + 17u : o.seed);
+    std::uniform_real_distribution<double> u(-1.0, 1.0);
+    for (int i = 0; i < N; i++) {
+        air_station_config sc;
+        sc.ppm = o.ideal ? 0.0 : o.ppm * u(rng);
+        sc.tx_power_dbm = -10.0;
+        // stations on a circle of radius 2.5 m
+        sc.x = 2.5 * std::cos(2 * M_PI * i / N);
+        sc.y = 2.5 * std::sin(2 * M_PI * i / N);
+        ac.stations.push_back(sc);
+    }
+    if (o.no_iq)
+        ac.iq_gain_db = ac.iq_phase_deg = 0;
+    if (o.no_pn)
+        ac.phase_noise_deg = 0;
+    if (o.no_pa)
+        ac.pa_sat = 100.0;
+    if (o.agc_dbfs < 100)
+        ac.agc_target_dbfs = o.agc_dbfs;
+    if (o.ideal) {
+        ac.phase_noise_deg = 0;
+        ac.iq_gain_db = 0;
+        ac.iq_phase_deg = 0;
+        ac.pa_sat = 100.0;
+        ac.dac_bits = 16;
+        ac.adc_bits = 16;
+        ac.multipath_taps = 1;
+    }
+    if (o.adc_bits > 0)
+        ac.dac_bits = ac.adc_bits = o.adc_bits;
+    if (o.loss != 0.0) {
+        ac.link_loss_db.assign(N * N, std::nan(""));
+        air_core tmp(ac);
+        for (int i = 0; i < N; i++)
+            for (int j = 0; j < N; j++)
+                ac.link_loss_db[i * N + j] = -tmp.link_gain_db(i, j) + (i == j ? 0.0 : o.loss);
+    }
+    air_core air(ac);
+    if (!o.quiet)
+        std::printf("%s", air.describe().c_str());
+    // --merge: stations [0, N/2) and [N/2, N) cannot hear each other until 3 s
+    std::vector<double> saved_loss(N * N, 0.0);
+    auto group = [&](int i) { return i < N / 2 ? 0 : 1; };
+    if (o.merge)
+        for (int i = 0; i < N; i++)
+            for (int j = i + 1; j < N; j++)
+                if (group(i) != group(j)) {
+                    saved_loss[i * N + j] = -air.link_gain_db(i, j);
+                    air.set_link_loss_db(i, j, 200.0);
+                }
+    bool merged = false;
+
+    std::vector<std::unique_ptr<phy_core>> phy;
+    for (int i = 0; i < N; i++) {
+        phy_config pc;
+        pc.station_id = i;
+        pc.half_duplex = o.hd;
+        pc.image_cancel = !o.no_wl;
+        phy.emplace_back(new phy_core(pc));
+    }
+
+    std::vector<uint32_t> counter(N, 1);
+    std::map<uint64_t, std::pair<int, uint32_t>> tb_meta; // tb id -> (mcs, counter)
+    std::map<std::pair<int, uint32_t>, bool> counted;     // (src, counter) sent in window
+    std::vector<std::vector<link_stats>> ls(N, std::vector<link_stats>(N));
+    std::vector<double> last_sinr(N * N, -99);
+    const int CH = 960;
+    std::vector<cf> rx(CH), tx(CH);
+    const int64_t total = (int64_t)(o.seconds * 1.92e6);
+    const int64_t meas0 = (int64_t)(o.measure_from * 1.92e6);
+    const int64_t meas1 = total - (int64_t)(0.25 * 1.92e6);
+    bool off_done = false, on_done = false;
+    bool rj_off = false, rj_on = false;
+    auto t_start = std::chrono::steady_clock::now();
+    uint64_t next_id = 1;
+    int false_pass = 0;
+    int decode_jobs = 0;
+
+    while (air.air_time() < total) {
+        const int64_t now = air.air_time();
+        if (o.failover && !off_done && now > (int64_t)(4.0 * 1.92e6)) {
+            off_done = true;
+            air.set_enabled(0, false);
+            phy[0]->set_enabled(false);
+        }
+        if (o.merge && !merged && now > (int64_t)(3.0 * 1.92e6)) {
+            merged = true;
+            for (int i = 0; i < N; i++)
+                for (int j = i + 1; j < N; j++)
+                    if (group(i) != group(j))
+                        air.set_link_loss_db(i, j, saved_loss[i * N + j]);
+            if (!o.quiet)
+                std::printf("[air t=%.3fs] the two groups can hear each other now\n", now / 1.92e6);
+        }
+        if (o.failover && !on_done && now > (int64_t)(6.5 * 1.92e6)) {
+            on_done = true;
+            air.set_enabled(0, true);
+            phy[0]->set_enabled(true);
+        }
+        // --rejoin: only the antenna goes; the PHY keeps running and must find the
+        // network again on its own
+        if (o.rejoin && !rj_off && now > (int64_t)(11.0 * 1.92e6)) {
+            rj_off = true;
+            air.set_enabled(N - 1, false);
+        }
+        if (o.rejoin && !rj_on && now > (int64_t)(12.5 * 1.92e6)) {
+            rj_on = true;
+            air.set_enabled(N - 1, true);
+        }
+        for (int i = 0; i < N; i++) {
+            const int k = air.pull_rx(i, rx.data(), CH);
+            if (k == 0)
+                continue;
+            phy[i]->work(rx.data(), tx.data(), k);
+            air.push_tx(i, tx.data(), k);
+
+            for (auto& line : phy[i]->take_log())
+                if (!o.quiet)
+                    std::printf("%s\n", line.c_str());
+            // traffic
+            for (auto& t : phy[i]->take_ticks()) {
+                if (t.data_sent) {
+                    auto it = tb_meta.find(t.tb_id);
+                    if (it != tb_meta.end() && now >= meas0 && now < meas1) {
+                        counted[{ i, it->second.second }] = true;
+                        for (int j = 0; j < N; j++)
+                            if (j != i)
+                                ls[i][j].sent++;
+                    }
+                }
+                if (t.queue_len < 2) {
+                    const auto stt = phy[i]->status();
+                    if (stt.state != "coordinator" && stt.state != "synced")
+                        continue;
+                    if (stt.echo_delay < 0)
+                        continue;
+                    int mcs = o.mcs;
+                    if (mcs < 0) {
+                        // pick the MCS for the worst destination with a 2 dB margin
+                        double worst = 99;
+                        for (int j = 0; j < N; j++)
+                            if (j != i)
+                                worst = std::min(worst, last_sinr[i * N + j]);
+                        mcs = 0;
+                        for (int m = 27; m >= 0; m--)
+                            if (worst >= k_thr[m] + 2.0) {
+                                mcs = m;
+                                break;
+                            }
+                    }
+                    const int nbytes = nr_tbs_mcs(frame::N_DATA_RE, mcs) / 8;
+                    tx_tb tb;
+                    tb.id = next_id++;
+                    tb.mcs = mcs;
+                    tb.dest_mask = frame::BROADCAST & ~(1 << i);
+                    tb.payload = make_payload(i, counter[i], nbytes);
+                    if (phy[i]->push_tx_tb(tb)) {
+                        tb_meta[tb.id] = { mcs, counter[i] };
+                        counter[i]++;
+                    }
+                }
+            }
+            for (auto& c : phy[i]->take_ctrl()) {
+                last_sinr[c.src * N + i] = c.sinr_db;
+                if (now >= meas0 && now < meas1) {
+                    ls[c.src][i].sinr_sum += c.sinr_db;
+                    ls[c.src][i].sinr_n++;
+                }
+                if (o.verbose)
+                    std::printf("  st%d ctrl from %d fn %d mcs %d sinr %.1f tau %.2f cfo %.1f\n",
+                                i,
+                                c.src,
+                                c.frame_no,
+                                c.mcs,
+                                c.sinr_db,
+                                c.tau,
+                                c.cfo_res_hz);
+            }
+            for (auto& j : phy[i]->take_jobs()) {
+                decode_jobs++;
+                const auto mi = nr_mcs(j.mcs);
+                auto p = nr_tb_params(j.tbs, mi.r1024 / 1024.0, frame::N_DATA_RE * mi.qm, mi.qm, 0);
+                std::vector<uint8_t> bits;
+                const bool ok = nr_tb_decode(j.llr.data(), p, j.c_init, 20, bits);
+                auto bytes = bits_to_bytes(bits);
+                const uint32_t cnt = ((uint32_t)bytes[0] << 24) | ((uint32_t)bytes[1] << 16) |
+                                     ((uint32_t)bytes[2] << 8) | bytes[3];
+                // failures are attributed by time, successes by the TB's own counter
+                const bool in_window = ok ? counted.count({ j.src, cnt }) > 0
+                                          : (now >= meas0 + 2 * 19200 && now < meas1);
+                if (ok) {
+                    const auto expect = make_payload(j.src, cnt, (int)bytes.size());
+                    if (expect != bytes) {
+                        false_pass++;
+                        if (in_window)
+                            ls[j.src][i].wrong++;
+                    } else if (in_window) {
+                        ls[j.src][i].ok++;
+                    }
+                } else if (in_window) {
+                    ls[j.src][i].fail++;
+                }
+            }
+        }
+        air.process();
+    }
+    const double wall =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
+
+    // summary
+    std::printf("\nsimulated %.1f s in %.1f s wall (%.2fx real time), %d decode jobs\n",
+                o.seconds,
+                wall,
+                o.seconds / wall,
+                decode_jobs);
+    for (int i = 0; i < N; i++) {
+        const auto s = phy[i]->status();
+        std::printf("station %d: %-11s coord %d frame %4d cfo %+8.1f Hz D %6d echo err %+.2f "
+                    "ctrl ok %llu fail %llu tb sent %llu jobs %llu sync losses %llu searches %llu slips %llu\n",
+                    i,
+                    s.state.c_str(),
+                    s.coord_id,
+                    s.frame_no,
+                    s.cfo_hz,
+                    s.echo_delay,
+                    s.echo_error,
+                    (unsigned long long)s.ctrl_ok,
+                    (unsigned long long)s.ctrl_fail,
+                    (unsigned long long)s.tb_sent,
+                    (unsigned long long)s.jobs,
+                    (unsigned long long)s.sync_losses,
+                    (unsigned long long)s.sync_searches,
+                    (unsigned long long)s.sync_slips);
+    }
+    std::printf("link results in the measurement window (src -> dst: decoded/sent, mean SINR):\n");
+    int total_sent = 0, total_ok = 0;
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++) {
+            if (i == j)
+                continue;
+            const auto& l = ls[i][j];
+            total_sent += l.sent;
+            total_ok += l.ok;
+            std::printf("  %d -> %d: %4d/%4d  fail %3d  wrong %d  SINR %.1f dB\n",
+                        i,
+                        j,
+                        l.ok,
+                        l.sent,
+                        l.fail,
+                        l.wrong,
+                        l.sinr_n ? l.sinr_sum / l.sinr_n : -99.0);
+        }
+    const double ratio = total_sent ? (double)total_ok / total_sent : 0.0;
+    std::printf("overall %d/%d = %.4f, false CRC passes %d\n", total_ok, total_sent, ratio, false_pass);
+
+    if (o.quick) {
+        bool pass = ratio > 0.97 && false_pass == 0 && total_sent > 100;
+        // after a failover station 1 keeps the network; station 0 rejoins it
+        const int expect_coord = o.failover ? 1 : 0;
+        for (int i = 0; i < N; i++) {
+            const auto s = phy[i]->status();
+            pass &= s.echo_delay >= 0;
+            pass &= (s.state == "coordinator") == (i == expect_coord);
+            pass &= s.coord_id == expect_coord;
+        }
+        std::printf("%s\n", pass ? "PASS" : "FAIL");
+        return pass ? 0 : 1;
+    }
+    return 0;
+}

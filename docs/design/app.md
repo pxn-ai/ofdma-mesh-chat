@@ -1,0 +1,35 @@
+# Chat app design
+
+Code: `ofdma-chat/ofdma_chat/app/` (PySide6 + QML).
+
+## Structure
+
+- `main.py`: starts Qt, the engine and the backend; command line options for station, demo mode, `--script` automation.
+- `backend.py`: the bridge from engine to QML (properties, signals, slots); runs `engine.tick()` on a timer.
+- `models.py`: list models for chats, messages, contacts.
+- `theme.py`: theme tokens in a `QQmlPropertyMap`, so every QML item reads colours, radii and fonts from one place.
+- `sounds.py`: sound packs synthesized in code (no audio files), including message, call, "win" and "dice" sounds ready for games.
+- `audio.py`: microphone and speaker with Qt Multimedia, for calls and voice notes.
+- `demo.py`: demo mode with bot stations on loopnet, so the app runs with no radio.
+- `prefs.py`: saved preferences.
+
+## Pages (qml/pages)
+
+Onboarding, ChatList, ChatView, ChatSettings, ContactInfo, GroupInfo, NewGroup, Profile, Settings, Appearance, ThemeEditor, Sounds, Network (mesh graph and link quality).
+
+## Components (qml/components)
+
+Avatar, Badge, CallScreen, Composer, EmojiPicker, ReactionPicker, PollDialog, ImageViewer, MessageDelegate, MeshGraph, ColorPicker, Effects, menus, buttons and fields.
+
+## Themes
+
+8 built in: Daylight, Aurora, Sunset, Ocean, Terminal, Rose, Mono, Midnight, plus the theme editor for custom ones.
+
+## Testing
+
+- `tests/test_app_smoke.py` starts the app offscreen, drives it with a script and checks pages and actions (51 s on the Mac).
+- `--script` lets tests click and type through the app.
+
+## Game Hub hooks (Step 3)
+
+The Game Hub will be a new page and a chat card type (invite and Watch live), using the same theme tokens and sound packs. See game-hub.md.

@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Builds
+build/
+build-*/
+_build/
+*.so
+*.dylib
+*.dll
+*.o
+*.a
+CMakeCache.txt
+CMakeFiles/
+cmake-build-*/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local app data and logs
+.ofdma-chat/
+*.log

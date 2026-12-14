@@ -1,0 +1,82 @@
+id: ofdma_mesh_link_test
+label: OFDMA Link Test
+category: '[OFDMA Mesh]'
+flags: [ python ]
+
+parameters:
+-   id: station_id
+    label: Station ID
+    dtype: int
+    default: '0'
+-   id: mcs
+    label: MCS (0-27)
+    dtype: int
+    default: '9'
+-   id: dest
+    label: Destinations (bit mask)
+    dtype: int
+    default: '31'
+-   id: depth
+    label: Queue depth
+    dtype: int
+    default: '3'
+    hide: part
+-   id: enabled
+    label: Send
+    dtype: bool
+    default: 'True'
+    options: ['False', 'True']
+    option_labels: ['No', 'Yes']
+-   id: keep_records
+    label: Keep records
+    dtype: bool
+    default: 'False'
+    options: ['False', 'True']
+    option_labels: ['No', 'Yes']
+    hide: part
+-   id: stats_interval
+    label: Stats every (s)
+    dtype: real
+    default: '1.0'
+
+inputs:
+-   domain: message
+    id: tick
+    optional: true
+-   domain: message
+    id: pdu
+    optional: true
+-   domain: message
+    id: fail
+    optional: true
+-   domain: message
+    id: reject
+    optional: true
+
+outputs:
+-   domain: message
+    id: tx_tb
+    optional: true
+-   domain: message
+    id: stats
+    optional: true
+
+asserts:
+- ${ 0 <= mcs <= 27 }
+
+templates:
+    imports: from gnuradio import ofdma_mesh
+    make: ofdma_mesh.link_test(${station_id}, ${mcs}, ${dest}, ${depth}, ${enabled}, ${keep_records}, ${stats_interval})
+    callbacks:
+    - set_mcs(${mcs})
+    - set_dest(${dest})
+    - set_enabled(${enabled})
+
+documentation: |-
+    Test traffic for the PHY without the MAC: keeps the transmit queue topped up with
+    numbered blocks of a known pattern and checks every decoded block.
+
+    Connect: PHY tick -> tick, PHY tb_reject -> reject, decoder pdu -> pdu,
+    decoder fail -> fail, tx_tb -> PHY tx_tb. The stats port sends the counters
+    (dict) every few seconds, e.g. to the Station Console.
+file_format: 1

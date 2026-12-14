@@ -1,0 +1,91 @@
+id: ofdma_mesh_e200_radio
+label: ANTSDR E200 (real or fake)
+category: '[OFDMA Mesh]'
+flags: [ python, throttle ]
+
+parameters:
+-   id: mode
+    label: Radio (real/fake)
+    dtype: string
+    default: fake
+    options: [real, fake]
+    option_labels: ['Real E200 (IIO)', 'Fake (Fake Air hub)']
+-   id: station_id
+    label: Station ID
+    dtype: int
+    default: '0'
+-   id: uri
+    label: IIO URI
+    dtype: string
+    default: ip:192.168.1.10
+-   id: fc
+    label: Carrier (Hz)
+    dtype: real
+    default: '2.45e9'
+-   id: fs
+    label: Sample rate
+    dtype: real
+    default: '1.92e6'
+    hide: part
+-   id: rf_bandwidth
+    label: RF bandwidth (Hz)
+    dtype: real
+    default: '2.0e6'
+    hide: part
+-   id: tx_attenuation_db
+    label: TX attenuation (dB)
+    dtype: real
+    default: '10'
+-   id: rx_gain_mode
+    label: RX gain mode
+    dtype: enum
+    default: '"manual"'
+    options: ['"manual"', '"slow_attack"', '"fast_attack"', '"hybrid"']
+    option_labels: ['Manual', 'Slow attack', 'Fast attack', 'Hybrid']
+    hide: part
+-   id: rx_gain_db
+    label: RX gain (dB)
+    dtype: real
+    default: '40'
+-   id: buffer_size
+    label: IIO buffer (samples)
+    dtype: int
+    default: '8192'
+    hide: part
+-   id: hub_host
+    label: Fake Air host
+    dtype: string
+    default: 127.0.0.1
+-   id: hub_base_port
+    label: Fake Air base port
+    dtype: int
+    default: '55500'
+    hide: part
+
+inputs:
+-   label: tx
+    domain: stream
+    dtype: complex
+
+outputs:
+-   label: rx
+    domain: stream
+    dtype: complex
+
+templates:
+    imports: from gnuradio import ofdma_mesh
+    make: ofdma_mesh.e200_radio(mode=${mode}, station_id=${station_id}, uri=${uri}, fc=${fc}, fs=${fs}, rf_bandwidth=${rf_bandwidth}, tx_attenuation_db=${tx_attenuation_db}, rx_gain_mode=${rx_gain_mode}, rx_gain_db=${rx_gain_db}, buffer_size=${buffer_size}, hub_host=${hub_host}, hub_base_port=${hub_base_port})
+    callbacks:
+    - set_tx_attenuation_db(${tx_attenuation_db})
+    - set_rx_gain_db(${rx_gain_db})
+    - set_fc(${fc})
+
+documentation: |-
+    One ANTSDR E200 (AD9361) for an OFDMA mesh station: input = samples to transmit,
+    output = received samples. Switch between the real radio and a fake one without
+    changing anything else in the flowgraph.
+
+    Real: TX and RX of the E200 at the IIO URI (same calls as the PlutoSDR blocks).
+    Fake: TX samples go to the Fake Air hub at tcp://host:base+2*id and RX samples come
+    from tcp://host:base+2*id+1 (start the Fake Air hub first).
+file_format: 1

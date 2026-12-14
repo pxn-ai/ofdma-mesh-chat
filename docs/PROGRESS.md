@@ -1,0 +1,154 @@
+# OFDMA mesh chat: progress
+
+Last updated 14 Dec 2026.
+
+## Where things stand
+
+| Step | Status |
+|---|---|
+| 1. Modem, MAC and Fake Air | Done in simulation. Not yet tried on real E200s. |
+| 2. Chat app with calls and files | Done except group calls (so the "5-way call" check is open). |
+| 3. Game Hub with Ludo and arena battle | Built and tested in the cloud on simulated stations (13 Dec). Fake Air and radio runs still to do on the Mac. |
+| 4. Customization, hardening, packaging | Not started (theme editor and 8 themes already exist from Step 2). |
+
+## Step 1 results
+
+**6 Dec, cloud (Linux)**
+- LDPC codec: every base graph and lifting size passes, CRCs match, decoding takes 0.1 to 0.6 ms per frame, thresholds measured for all 28 MCS.
+- PHY: 5 scenario tests at 100% delivery (3 to 5 stations, half duplex, failover, merge, rejoin).
+- Fake Air runs 5 stations in real time (the channel model alone runs 2.4 times real time).
+- MAC: 25/25 tests, plus 300 random storm runs with no problems.
+- Latency, strong links: chat 40 ms median, game messages 41 ms.
+- Latency, weak links: chat 91 ms median (95% under 0.9 s, was 4.6 s before fixes), game 69 ms.
+- All 7 test suites pass.
+- Bugs fixed on the way: a stopped station froze the air; sample jumps; turn order after rejoin in half duplex; chat stuck behind files (scheduler); half-duplex blocks built two turns ahead; a file reported failed though it arrived; a station waiting forever after a one-way outage; messages on one-way links never failing.
+
+**7 Dec, Mac (macOS 27, RadioConda)**
+- `build.sh` works with Apple's compiler and linker against RadioConda's C++ library; 7/7 suites pass.
+- 5-station simulation in real time: chat 37 ms median, 99.97% of game messages delivered.
+- Fixed: the MAC test suite picked up the installed copy instead of the build.
+
+## Step 2 results
+
+**12 Dec, Mac**
+- PySide6 6.8.2 with Qt Multimedia installed into RadioConda (29 packages added, none changed).
+- App smoke test passes on macOS (51 s).
+- Unit tests on the Mac: wire 3/3, engine 11/11, calls 8/8.
+- End to end with the real MAC over Fake Air: 3 stations chat 45 ms median; 5 stations pass.
+- Slow messages seen earlier were the simulated air running at 0.3 times real time on a busy Mac; the test now reports delays on the air clock.
+- Voice notes: Ogg Opus about 13 kbit/s, checked with FFmpeg.
+- Calls: 86 ms mouth-to-ear on a clean link; call quality measure fixed; jitter buffer sheds stall delay in about 3 s (was 10 s).
+- MAC real-time backoff (`rt_mcs_backoff = 2`): voice loss on a weak link 7.6% down to 0.6%; MAC 26/26 plus 100 storm seeds; Mac ctest 7/7.
+- Final 5-station run: call rang in 0.1 s, quality 0.95/0.97, 86 ms mouth-to-ear, nothing lost, chat median 47 ms (max 185 ms).
+- Weak link (28 dB loss): call quality 0.93/0.96, about 200 ms mouth-to-ear, chat median 72 to 78 ms.
+
+**13 Dec, cloud (Linux, Python 3.13, no GNU Radio or PySide6)**
+- Chat tests from the 12 Dec snapshot still pass: wire 3/3, engine 11/11, calls 8/8.
+
+## Step 3 results
+
+**13 Dec, cloud (Linux, Python 3.13, PySide6 6.12.1, no GNU Radio)**
+- C++ game cores build with CMake and g++; core tests 3/3 (Ludo, arena, snapshots).
+- Ludo: 10 house rules, AI at three levels; the careful AI wins 527 of 600 games against random play.
+- Arena: integer physics, drift, ricochets, crates, power-ups, shrinking zone, AI; 20 of 20 AI matches replay bit for bit.
+- Snapshots: 919 bytes full, 68 bytes per one-tick delta on average; the host's arena traffic is about 22 kbit/s.
+- Python tests: wire 3/3, engine 11/11, calls 8/8, game bindings 3/3, game protocol 6/6 (rerun in a fresh copy after the spectator work).
+- Game protocol: 5-station Ludo and arena matches with a spectator joining mid-match finish with no desyncs, also at 10% and 20% loss; the spectator is in step within 0.2 s.
+- App smoke test, now with Ludo, arena, replays and the Game Hub, passes offscreen (69 s; 94 s with the spectator steps added later). Screenshots in `docs/screens/`.
+- Arena spectator views (13 Dec evening): follow, free and whole-arena camera, minimap, kill list, scoreboard and knockout replays that play by themselves while watching. Every knockout clip frame matches the host's state, also at 20% loss. App smoke test with the spectator steps passes offscreen (94 s). Screenshots `7-watch-follow.png` and `8-knockout-replay.png`.
+- Details and what differs from the design: `design/game-hub.md`, "As built, 13 Dec".
+
+## Modern UI refresh
+
+**13 Dec late evening, cloud**
+- Left navigation rail on wide windows: Chats (unread count), Games (dot while a match is live), Network (link state dot), New chat, Settings and your own picture. Narrow windows keep the old top-bar buttons.
+- Midnight theme retuned: deeper background, violet accent with a sky-blue second accent, violet-to-purple outgoing bubbles, rounder corners, softer wallpaper.
+- Game Hub redrawn: big Ludo and Arena battle tiles with drawn art and a New match button, an "On the air" list with game icon, pulsing LIVE tag, seat dots, Join and Watch, an empty state card, and replays as tiles. The Game Hub panel is wider (620 px) than other panels (440 px).
+- Game lobby redrawn: seats as coloured tiles in a 2 by 2 grid with status chips, bigger Start, Ready and Invite buttons, and house rules as one grouped list with switches and minus and plus steppers.
+- New message banners sit below the chat header and move left of an open side panel instead of covering it.
+- Settings' Game Hub row now opens the Game Hub (it still said "Soon").
+- Tests in a fresh copy after the change: wire, engine, calls, game bindings and game protocol all pass; app smoke test passes offscreen (93 s), no QML warnings.
+- Screenshots: `screens/ui-before-after.png`, `9-modern-chat.png`, `10-modern-gamehub.png`, `11-modern-lobby.png`, `12-modern-arena-watch.png`. Screens 1 to 8 show the earlier look.
+
+## 3D look
+
+**14 Dec morning, cloud**
+- Ludo is a tilted wooden board in perspective: raised squares, sunken yards with token cups, a lit centre pyramid, and upright shaded pawns that hop square by square when they move, arc home when captured, and bob with a glowing ring when you can move them.
+- The die is a real 3D cube (`render3d.py`, `Dice3D`) that tumbles and bounces when it is rolled.
+- The arena is 2.5D: walls and crates stand up with a lit top and darker sides and cast shadows; tanks have shadows, moving treads, a shaded hull and dome turret and a boost flame; shots glow; pickups are spinning gems; knockouts are a fireball with a shock ring, sparks and smoke; the camera shakes when the vehicle you follow is hit.
+- Chat screens have depth: buttons are raised keys that press down, avatars are lit balls, bubbles have a side lip and gloss and flip in when they arrive, the open chat row lifts off the list, the active nav button is a raised gradient pill, the message field is sunk into the bar, and side panels swing open like a door.
+- Game Hub tiles are raised slabs that tilt toward the pointer with a moving glare; the Ludo tile has a spinning 3D die over circling pawns, the Arena tile a vehicle driving round the zone. Lobby seats stand up off the page in their colour and pop in when someone sits; empty seats breathe.
+- No shader effects are used (they draw nothing in the offscreen renderer), so shadows are stacked translucent shapes (`Shadow.qml`). Settings > Appearance > Animations still turns the motion down or off.
+- Tests in a fresh copy after the change: wire, engine, calls, game bindings and game protocol all pass; app smoke test passes offscreen (95 s), no QML warnings. Narrow window checked.
+- Screenshots: `screens/3d-before-after.png`, `13-3d-chat.png` to `20-3d-network.png`.
+
+## Known gaps
+
+- Real E200 on-air test not done (Step 1's last check).
+- Game Hub not yet run over Fake Air with the real MAC or on radios.
+- The arena screen draws the newest snapshot; smoothing other vehicles 100 ms behind is written but not used on screen.
+- Group calls not built, so the 5-way call check is open; also push-to-talk and video.
+- Chat folders and end-to-end encryption not built.
+- The MAC is Python, not C++ as first planned (fast enough in every test so far).
+- zlib, not zstd, in the wire format.
+- Measured throughput range 24 to 730 kbit/s depending on links and MCS.
+
+## Next steps
+
+1. On the Mac: build the game cores (`games/core/build.sh`) and run the game tests and app there.
+2. On the Mac: 5-station Ludo and arena matches over Fake Air with the real MAC and a mid-match spectator (extend `tests/e2e_fake_air.py`).
+3. On the Mac: watch a match on one station while others play, to check the spectator views and the 3D look (and its speed) on a real screen.
+4. Real E200 test, then group calls, then Step 4.
+
+## How to build and test
+
+On the Mac, in a terminal:
+
+```
+source ~/radioconda/bin/activate     # wherever RadioConda is installed
+cd gr-ofdma_mesh
+./build.sh                      # builds, installs into RadioConda, runs the 7 test suites
+```
+
+On Ubuntu with RadioConda:
+
+```
+source /path/to/radioconda/bin/activate
+cd gr-ofdma_mesh
+cmake -B build -G Ninja -DCMAKE_INSTALL_PREFIX=$CONDA_PREFIX -DCMAKE_PREFIX_PATH=$CONDA_PREFIX -DLIB_SUFFIX=""
+cmake --build build && cmake --install build
+cd build && ctest --output-on-failure
+```
+
+Simulated mesh, no radios:
+
+```
+ofdma_sim.py --stations 5 --duration 60 --mac
+ofdma_sim.py --stations 5 --duration 90 --mac --loss 28     # weak links, half duplex
+ofdma_sim.py --stations 5 --duration 115 --mac --event "20 kill 3" --event "32 start 3"
+```
+
+Chat tests and app:
+
+```
+cd ofdma-chat
+python3 tests/test_wire.py
+python3 tests/test_engine.py
+python3 tests/test_app_smoke.py      # needs PySide6
+python3 tests/e2e_fake_air.py        # real MAC over Fake Air (needs the built module)
+```
+
+Game cores and game tests:
+
+```
+BUILD_DIR=/tmp/ogb sh games/core/build.sh          # builds libofdma_games and runs the C++ tests
+export OFDMA_GAMES_LIB=/tmp/ogb/libofdma_games.so  # on the Mac: libofdma_games.dylib
+cd ofdma-chat
+python3 -m unittest tests.test_game_cores tests.test_games
+GAME_LOSS=0.2 python3 -m unittest tests.test_games # with 20% of packets lost
+python3 tests/test_app_smoke.py                    # includes the games when the library loads
+python3 -m ofdma_chat.app.main --demo        # app with four bot stations, no radio
+python3 -m ofdma_chat.app.main --station 0   # app on station 0 (start the station first)
+```
+
+Real E200s: `ofdma_station.py --id 0 --radio real --uri ip:192.168.1.10 --mac`, one per radio (see gr-ofdma_mesh/README.md).

@@ -1,0 +1,34 @@
+id: ofdma_mesh_tb_decoder
+label: OFDMA TB Decoder
+category: '[OFDMA Mesh]'
+flags: [ python ]
+
+parameters:
+-   id: max_iterations
+    label: LDPC iterations
+    dtype: int
+    default: '20'
+
+inputs:
+-   domain: message
+    id: job
+
+outputs:
+-   domain: message
+    id: pdu
+    optional: true
+-   domain: message
+    id: fail
+    optional: true
+
+templates:
+    imports: from gnuradio import ofdma_mesh
+    make: ofdma_mesh.tb_decoder(${max_iterations})
+
+documentation: |-
+    5G NR LDPC decoding of the transport blocks the Mesh PHY received.
+
+    job in: rx_job messages from the Mesh PHY.
+    pdu out: decoded blocks (dict with src, frame_no, mcs, sinr_db, iterations; u8vector).
+    fail out: blocks whose CRC failed (dict).
+file_format: 1

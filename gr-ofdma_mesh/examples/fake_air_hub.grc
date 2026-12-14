@@ -1,0 +1,199 @@
+options:
+  parameters:
+    author: ''
+    catch_exceptions: 'True'
+    category: '[GRC Hier Blocks]'
+    cmake_opt: ''
+    comment: ''
+    copyright: ''
+    description: 'The Fake Air hub: the simulated air between up to five fake ANTSDR
+      E200s. Start this first, then one OFDMA mesh station flowgraph per station with
+      Radio = fake.'
+    gen_cmake: 'On'
+    gen_linking: dynamic
+    generate_options: no_gui
+    hier_block_src_path: '.:'
+    id: fake_air_hub
+    max_nouts: '0'
+    output_language: python
+    placement: (0,0)
+    qt_qss_theme: ''
+    realtime_scheduling: ''
+    run: 'True'
+    run_command: '{python} -u {filename}'
+    run_options: prompt
+    sizing_mode: fixed
+    thread_safe_setters: ''
+    title: Fake Air hub (OFDMA mesh)
+    window_size: (1000,1000)
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [8, 8]
+    rotation: 0
+    state: enabled
+
+blocks:
+- name: stations
+  id: parameter
+  parameters:
+    alias: ''
+    comment: ''
+    hide: none
+    label: Stations
+    short_id: n
+    type: intx
+    value: '5'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [208, 8]
+    rotation: 0
+    state: enabled
+- name: base_port
+  id: parameter
+  parameters:
+    alias: ''
+    comment: ''
+    hide: none
+    label: Base port
+    short_id: p
+    type: intx
+    value: '55500'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [320, 8]
+    rotation: 0
+    state: enabled
+- name: bind
+  id: parameter
+  parameters:
+    alias: ''
+    comment: 'Listen address: * = all network interfaces (stations on other computers),
+
+      127.0.0.1 = this computer only'
+    hide: none
+    label: Listen on
+    short_id: ''
+    type: str
+    value: '*'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [440, 8]
+    rotation: 0
+    state: enabled
+- name: radius
+  id: parameter
+  parameters:
+    alias: ''
+    comment: ''
+    hide: none
+    label: Circle radius (m)
+    short_id: ''
+    type: eng_float
+    value: '2.5'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [560, 8]
+    rotation: 0
+    state: enabled
+- name: loss
+  id: parameter
+  parameters:
+    alias: ''
+    comment: ''
+    hide: none
+    label: Extra path loss (dB)
+    short_id: ''
+    type: eng_float
+    value: '0'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [696, 8]
+    rotation: 0
+    state: enabled
+- name: seed
+  id: parameter
+  parameters:
+    alias: ''
+    comment: ''
+    hide: none
+    label: Seed
+    short_id: ''
+    type: intx
+    value: '1'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [840, 8]
+    rotation: 0
+    state: enabled
+- name: ofdma_mesh_fake_air_0
+  id: ofdma_mesh_fake_air
+  parameters:
+    affinity: ''
+    alias: ''
+    base_port: base_port
+    bind_host: bind
+    comment: 'Station i: TX to tcp://<this computer>:base_port+2i,
+
+      RX from base_port+2i+1'
+    extra_loss_db: loss
+    impairments: 'True'
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    multipath_taps: '2'
+    n_stations: stations
+    ppm_max: '2.0'
+    radius_m: radius
+    realtime: 'True'
+    seed: seed
+    self_isolation_db: '30'
+    status_interval: '5.0'
+    tx_power_dbm: '-10'
+    xs: '[]'
+    ys: '[]'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [208, 136]
+    rotation: 0
+    state: enabled
+- name: ofdma_mesh_station_console_0
+  id: ofdma_mesh_station_console
+  parameters:
+    affinity: ''
+    alias: ''
+    comment: ''
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    prefix: ''
+    show_log: 'True'
+    show_status: 'True'
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [576, 152]
+    rotation: 0
+    state: enabled
+
+connections:
+- [ofdma_mesh_fake_air_0, log, ofdma_mesh_station_console_0, log]
+- [ofdma_mesh_fake_air_0, status, ofdma_mesh_station_console_0, status]
+
+metadata:
+  file_format: 1
+  grc_version: 3.10.12.0

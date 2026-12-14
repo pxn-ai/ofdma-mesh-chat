@@ -1,0 +1,114 @@
+id: ofdma_mesh_mesh_phy
+label: OFDMA Mesh PHY
+category: '[OFDMA Mesh]'
+flags: [ python ]
+
+parameters:
+-   id: station_id
+    label: Station ID (0-4)
+    dtype: int
+    default: '0'
+-   id: half_duplex
+    label: Ask for half duplex
+    dtype: bool
+    default: 'False'
+    options: ['False', 'True']
+    option_labels: ['No (full duplex)', 'Yes']
+-   id: allow_coordinator
+    label: May coordinate
+    dtype: bool
+    default: 'True'
+    options: ['False', 'True']
+    option_labels: ['No', 'Yes']
+-   id: listen_time
+    label: Listen first (s)
+    dtype: real
+    default: '1.0'
+-   id: echo_delay
+    label: Loop delay (samples)
+    dtype: int
+    default: '-1'
+    hide: part
+-   id: max_echo_delay
+    label: Max loop delay (samples)
+    dtype: int
+    default: '196608'
+    hide: part
+-   id: status_interval
+    label: Status every (s)
+    dtype: real
+    default: '0.5'
+-   id: fc
+    label: Carrier (Hz)
+    dtype: real
+    default: '2.45e9'
+
+inputs:
+-   label: rx
+    domain: stream
+    dtype: complex
+-   domain: message
+    id: tx_tb
+    optional: true
+-   domain: message
+    id: control
+    optional: true
+
+outputs:
+-   label: tx
+    domain: stream
+    dtype: complex
+-   domain: message
+    id: rx_job
+    optional: true
+-   domain: message
+    id: rx_ctrl
+    optional: true
+-   domain: message
+    id: tick
+    optional: true
+-   domain: message
+    id: tb_reject
+    optional: true
+-   domain: message
+    id: status
+    optional: true
+-   domain: message
+    id: log
+    optional: true
+
+asserts:
+- ${ 0 <= station_id <= 4 }
+
+templates:
+    imports: from gnuradio import ofdma_mesh
+    make: ofdma_mesh.mesh_phy(${station_id}, ${half_duplex}, ${allow_coordinator}, ${listen_time}, ${echo_delay}, ${max_echo_delay}, ${status_interval}, ${fc})
+    callbacks:
+    - set_half_duplex(${half_duplex})
+
+documentation: |-
+    Station PHY of the OFDMA mesh: same-band full duplex, each station sends in its own
+    sub-band (station ID = sub-band) and hears the whole band.
+
+    Connect: radio RX -> rx in, tx out -> radio TX. The transmit stream is clocked by the
+    receive stream (one sample out per sample in), exactly like the AD9361.
+
+    The lowest station ID that hears nobody becomes the coordinator and sends the sync
+    symbol; the others lock to it, measure their own loop delay from their echo and
+    transmit so that every sub-band arrives aligned.
+
+    Ask for half duplex: the whole network switches to half duplex (one sender per
+    frame) while any station asks for it, and back to full duplex when none does.
+    Use it when a station's own echo drowns the others (very uneven distances).
+
+    Messages in:
+      tx_tb    PDU (dict with mcs, dest, id; u8vector of nr_tbs_mcs(996, mcs)/8 bytes)
+      control  dict: enable (bool), half_duplex (bool), status (any)
+    Messages out:
+      rx_job   soft bits of a received transport block, for the TB Decoder
+      rx_ctrl  every control word heard (src, mcs, dest, sinr_db, ...)
+      tick     one per transmit frame (frame_no, data_sent, id, next_allowed, queue_len)
+      tb_reject  transport blocks that were refused, with a reason
+      status   periodic state (dict)
+      log      text lines
+file_format: 1
