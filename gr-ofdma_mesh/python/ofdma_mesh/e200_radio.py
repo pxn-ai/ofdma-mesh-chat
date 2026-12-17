@@ -37,7 +37,11 @@ class e200_radio(gr.hier_block2):
         tx_attenuation_db: AD9361 TX attenuation (0 = full power, up to 89.75)
         rx_gain_mode: "manual", "slow_attack", "fast_attack" or "hybrid"
         rx_gain_db: RX gain in manual mode
-        buffer_size: IIO buffer size in samples (smaller = less loop delay)
+        buffer_size: RX IIO buffer size in samples (smaller = less loop delay)
+        tx_buffer_size: TX IIO buffer size in samples (0 = same as buffer_size). The TX
+            side runs dry when the host is late, so it gets the bigger buffer: 32768
+            (17 ms) is what WaveLink found free of underflows on the same radios
+            (65536 at 4 MS/s), while 8192 (4 ms) underflowed on a busy computer.
         hub_host: Fake Air hub address (fake mode)
         hub_base_port: Fake Air base port (fake mode)
     """
@@ -53,7 +57,8 @@ class e200_radio(gr.hier_block2):
         tx_attenuation_db=10.0,
         rx_gain_mode="manual",
         rx_gain_db=40.0,
-        buffer_size=8192,
+        buffer_size=16384,
+        tx_buffer_size=32768,
         hub_host="127.0.0.1",
         hub_base_port=55500,
     ):
@@ -65,6 +70,7 @@ class e200_radio(gr.hier_block2):
         )
         self.mode = mode
         self.station_id = int(station_id)
+        self.uri = uri
         if mode == "real":
             from gnuradio import iio
 
@@ -80,7 +86,8 @@ class e200_radio(gr.hier_block2):
             self.source.set_bbdc(True)
             self.source.set_filter_params("Auto", "", 0, 0)
 
-            self.sink = iio.fmcomms2_sink_fc32(ctx, [True, True], int(buffer_size), False)
+            tx_buf = int(tx_buffer_size) if int(tx_buffer_size) > 0 else int(buffer_size)
+            self.sink = iio.fmcomms2_sink_fc32(ctx, [True, True], tx_buf, False)
             self.sink.set_len_tag_key("")
             self.sink.set_bandwidth(int(rf_bandwidth))
             self.sink.set_frequency(int(fc))

@@ -46,6 +46,8 @@ void bind_blocks(py::module& m)
         .def_readonly("sync_losses", &phy_status::sync_losses)
         .def_readonly("sync_searches", &phy_status::sync_searches)
         .def_readonly("sync_slips", &phy_status::sync_slips)
+        .def_readonly("radio_slips", &phy_status::radio_slips)
+        .def_readonly("echo_remeasures", &phy_status::echo_remeasures)
         .def_readonly("image_db", &phy_status::image_db)
         .def_readonly("samples", &phy_status::samples)
         .def("__repr__", [](const phy_status& s) {

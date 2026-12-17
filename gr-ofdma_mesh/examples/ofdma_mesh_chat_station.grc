@@ -136,9 +136,10 @@ blocks:
     state: enabled
 - name: ofdma_mesh_e200_radio_0
   id: ofdma_mesh_e200_radio
-  parameters: {affinity: '', alias: '', buffer_size: '8192', comment: '', fc: fc, fs: fs, hub_base_port: base_port,
+  parameters: {affinity: '', alias: '', buffer_size: '16384', comment: '', fc: fc, fs: fs, hub_base_port: base_port,
     hub_host: hub, maxoutbuf: '0', minoutbuf: '0', mode: radio, rf_bandwidth: 2.0e6, rx_gain_db: rx_gain,
-    rx_gain_mode: '"manual"', station_id: station_id, tx_attenuation_db: tx_att, uri: uri}
+    rx_gain_mode: '"manual"', station_id: station_id, tx_attenuation_db: tx_att, tx_buffer_size: '32768',
+    uri: uri}
   states:
     bus_sink: false
     bus_source: false
@@ -177,6 +178,17 @@ blocks:
     bus_source: false
     bus_structure: null
     coordinate: [744, 416]
+    rotation: 0
+    state: enabled
+- name: ofdma_mesh_slip_watch_0
+  id: ofdma_mesh_slip_watch
+  parameters: {affinity: '', alias: '', comment: '', enabled: radio == "real", interval: '0.1',
+    maxoutbuf: '0', minoutbuf: '0', uri: uri}
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [48, 440]
     rotation: 0
     state: enabled
 - name: ofdma_mesh_station_console_0
@@ -224,6 +236,8 @@ connections:
 - [ofdma_mesh_e200_radio_0, '0', qtgui_waterfall_sink_x_0, '0']
 - [ofdma_mesh_mesh_phy_0, '0', ofdma_mesh_e200_radio_0, '0']
 - [ofdma_mesh_mesh_phy_0, log, ofdma_mesh_station_console_0, log]
+- [ofdma_mesh_slip_watch_0, control, ofdma_mesh_mesh_phy_0, control]
+- [ofdma_mesh_slip_watch_0, log, ofdma_mesh_station_console_0, log]
 - [ofdma_mesh_mesh_phy_0, rx_job, ofdma_mesh_tb_decoder_0, job]
 - [ofdma_mesh_mesh_phy_0, tick, ofdma_mesh_mac_0, tick]
 - [ofdma_mesh_mesh_phy_0, rx_ctrl, ofdma_mesh_mac_0, rx_ctrl]

@@ -71,6 +71,8 @@ pmt::pmt_t status_to_pmt(const phy_status& s)
     d = pmt::dict_add(d, pmt::mp("sync_losses"), u64(s.sync_losses));
     d = pmt::dict_add(d, pmt::mp("sync_searches"), u64(s.sync_searches));
     d = pmt::dict_add(d, pmt::mp("sync_slips"), u64(s.sync_slips));
+    d = pmt::dict_add(d, pmt::mp("radio_slips"), u64(s.radio_slips));
+    d = pmt::dict_add(d, pmt::mp("echo_remeasures"), u64(s.echo_remeasures));
     d = pmt::dict_add(d, pmt::mp("image_db"), dbl(s.image_db));
     d = pmt::dict_add(d, pmt::mp("samples"), u64(s.samples));
     return d;
@@ -234,6 +236,12 @@ void mesh_phy_impl::handle_control(const pmt::pmt_t& msg)
         set_half_duplex(pmt::to_bool(hd));
     if (pmt::dict_has_key(msg, pmt::mp("status")))
         d_status_now = true;
+    // {"slip": "tx" | "rx"}: the radio lost samples (from slip_watch)
+    const pmt::pmt_t slip = pmt::dict_ref(msg, pmt::mp("slip"), pmt::PMT_NIL);
+    if (pmt::is_symbol(slip)) {
+        std::lock_guard<std::mutex> lk(d_mutex);
+        d_core.report_slip(pmt::symbol_to_string(slip));
+    }
 }
 
 phy_rx_stats mesh_phy_impl::take_rx_stats()

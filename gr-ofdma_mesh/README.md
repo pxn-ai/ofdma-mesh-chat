@@ -107,6 +107,14 @@ should say `synced to 0` and hear the others well above 10 dB. Lower the TX
 attenuation (more power) for longer distances. The PHY link test
 (`--link-test` instead of `--mac`) shows the raw link quality without the MAC.
 
+IIO buffers default to TX 32768 and RX 16384 samples (`--tx-buffer`,
+`--rx-buffer`; `--buffer N` sets both). A `slip_watch` block reads the
+radio's underflow and overflow flags ten times a second; when samples are
+lost the PHY measures its loop delay again at once, and the status line shows
+`radio slips N, re-measured M`. `--realtime` asks for real-time scheduling.
+Keep laptops on mains power. At very close range try RX gain 30 dB and TX
+attenuation 20 dB.
+
 ## For app developers
 
 ```python
@@ -131,7 +139,7 @@ described in `python/ofdma_mesh/mac.py` (class `AppBridge`).
 ## Layout
 
 - `lib/` C++ PHY, LDPC codec, Fake Air, GNU Radio blocks and C++ tests
-- `python/ofdma_mesh/` E200 radio block, MAC, app bridge and client, test traffic, console
+- `python/ofdma_mesh/` E200 radio block, radio slip watch, MAC, app bridge and client, test traffic, console
 - `apps/` `ofdma_fake_air.py`, `ofdma_station.py`, `ofdma_sim.py`
 - `grc/` block definitions for GNU Radio Companion
 - `examples/` flowgraphs: Fake Air hub, station with link test, station with MAC

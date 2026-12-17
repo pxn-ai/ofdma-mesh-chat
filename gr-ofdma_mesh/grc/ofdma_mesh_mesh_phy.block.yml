@@ -111,7 +111,7 @@ documentation: |-
 
     Messages in:
       tx_tb    PDU (dict with mcs, dest, id; u8vector of nr_tbs_mcs(996, mcs)/8 bytes)
-      control  dict: enable (bool), half_duplex (bool), status (any)
+      control  dict: enable (bool), half_duplex (bool), status (any), slip ("tx" or "rx")
     Messages out:
       rx_job   soft bits of a received transport block, for the TB Decoder
       rx_ctrl  every control word heard (src, mcs, dest, sinr_db, ...)

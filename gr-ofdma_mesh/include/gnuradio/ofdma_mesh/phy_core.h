@@ -118,6 +118,8 @@ struct OFDMA_MESH_API phy_status {
     uint64_t sync_losses = 0;
     uint64_t sync_searches = 0;   //!< correlation searches started by the S&C detector
     uint64_t sync_slips = 0;      //!< sync timing corrected by a whole half symbol
+    uint64_t radio_slips = 0;     //!< TX underflows / RX overflows the radio reported (report_slip)
+    uint64_t echo_remeasures = 0; //!< times the loop delay was measured again after a slip
     double image_db = -99;        //!< own-echo image level relative to the echo (dB)
     uint64_t samples = 0;
 };
@@ -175,6 +177,10 @@ public:
     //! Radio power: when off the station is deaf and silent and forgets its sync.
     void set_enabled(bool on);
     void set_half_duplex(bool hd);
+    //! The radio reported lost samples (TX underflow or RX overflow, "tx" or "rx"):
+    //! the loop delay may have changed, so it is measured again at once instead of
+    //! waiting for the own-echo checks to notice.
+    void report_slip(const std::string& side);
 
 private:
     struct impl;

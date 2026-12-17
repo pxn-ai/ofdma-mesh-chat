@@ -94,6 +94,12 @@ add_test(NAME ofdma_mesh_qa_phy_slip_hd COMMAND qa_phy --quick --quiet --hd --st
          --rx-delay 1:130000 --rx-jump 0:5:1000 --seconds 12 --from 7)
 add_test(NAME ofdma_mesh_qa_phy_slip COMMAND qa_phy --quick --quiet --stations 2 --late 0:2
          --rx-delay 1:130000 --rx-jump 0:5:37 --seconds 12 --from 7)
+# The same with the radio reporting its slips (slip_watch): a whole-buffer jump on
+# the coordinator, and on a follower in half duplex.
+add_test(NAME ofdma_mesh_qa_phy_slip_report COMMAND qa_phy --quick --quiet --stations 2 --late 0:2
+         --rx-delay 1:130000 --rx-jump 1:5:15000 --slip-report 0.1 --seconds 12 --from 7)
+add_test(NAME ofdma_mesh_qa_phy_slip_report_hd COMMAND qa_phy --quick --quiet --hd --stations 2
+         --late 0:2 --rx-delay 1:130000 --rx-jump 0:5:16384 --slip-report 0.1 --seconds 12 --from 7)
 # speed of the Fake Air channel model (not a test)
 add_executable(bench_air bench_air.cc)
 target_link_libraries(bench_air gnuradio-ofdma_mesh)

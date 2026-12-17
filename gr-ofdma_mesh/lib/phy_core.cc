@@ -420,6 +420,7 @@ struct phy_core::impl {
     double echo_err_last = 0;
     int echo_bad = 0;
     int echo_missing = 0;  // frames we sent whose echo was not found
+    int64_t slip_seg = NEVER; // after a reported slip: start of the full-power segment to measure on
     // A follower's echo is aligned to the coordinator's timing. In half duplex the
     // coordinator is silent (sync symbol only) in our own frames, and after a
     // sample slip our misaligned echo can hide it: keep its last good timing.
@@ -1489,13 +1490,7 @@ struct phy_core::impl {
         if (D_known && rec.frame == f && rec.subband && !echo_found) {
             if (++echo_missing >= ECHO_LOST_FRAMES) {
                 log("own echo lost for %d frames, measuring the loop delay again", echo_missing);
-                echo_missing = 0;
-                echo_bad = 0;
-                D_known = false;
-                cal_fail = 0;
-                cal_next = n_abs + 1;
-                echo_acc = 0;
-                echo_cnt = 0;
+                remeasure_delay();
             }
         } else if (echo_found) {
             echo_missing = 0;
@@ -1509,12 +1504,7 @@ struct phy_core::impl {
             if (std::fabs(err) > CP / 2) {
                 if (++echo_bad >= 8) {
                     log("own echo is %.1f samples off, measuring the loop delay again", err);
-                    echo_bad = 0;
-                    D_known = false;
-                    cal_fail = 0;
-                    cal_next = n_abs + 1;
-                    echo_acc = 0;
-                    echo_cnt = 0;
+                    remeasure_delay();
                 }
             } else if (coord_ok) {
                 echo_bad = 0;
@@ -1537,6 +1527,65 @@ struct phy_core::impl {
             }
         }
         sinr_last[me] = est[me].sinr_db;
+    }
+
+    // Forget the loop delay and measure it again. A follower sends quiet pilots
+    // (cal_tx_db) until the new delay is known, so a stale delay never puts its
+    // sub-band on top of someone else's timing.
+    void remeasure_delay()
+    {
+        echo_missing = 0;
+        echo_bad = 0;
+        D_known = false;
+        cal_fail = 0;
+        cal_next = n_abs + 1;
+        echo_acc = 0;
+        echo_cnt = 0;
+        slip_seg = NEVER;
+        stat.echo_remeasures++;
+    }
+
+    void slip_reported(const std::string& side)
+    {
+        stat.radio_slips++;
+        const char* what = side == "tx" ? "a TX underflow" : side == "rx" ? "an RX overflow"
+                                                                       : "lost samples";
+        if (!enabled || state == st::off || state == st::acquire || !tx_on) {
+            log("radio reported %s", what);
+            return;
+        }
+        // Received samples were lost: a follower's frame timing moved by the same
+        // amount, far beyond what tracking corrects. Find the coordinator again
+        // straight away (it takes a few frames) and measure the loop delay after.
+        if (side == "rx" && state == st::synced) {
+            log("radio reported %s, finding the coordinator's timing and the loop delay again",
+                what);
+            remeasure_delay();
+            stat.sync_losses++;
+            start_acquire();
+            return;
+        }
+        // Samples sent from now on, and their echoes, are past the slip (two frames of
+        // margin cover the time the report took to reach us). Keep sending as before
+        // for one calibration segment, so the measurement has a strong, unique signal
+        // to find, then go quiet and measure the loop delay on that segment.
+        const int64_t s0 = n_abs + 2 * FRAME_LEN;
+        if (D_known) {
+            if (slip_seg == NEVER)
+                log("radio reported %s, measuring the loop delay again", what);
+            slip_seg = s0;
+        } else {
+            log("radio reported %s while measuring the loop delay, starting over", what);
+            cal_fail = 0;
+            cal_next = s0 + CAL_SEG + cfg.max_echo_delay + 1;
+        }
+    }
+
+    void slip_segment_sent()
+    {
+        const int64_t s0 = slip_seg;
+        remeasure_delay();
+        cal_next = s0 + CAL_SEG + cfg.max_echo_delay + 1;
     }
 
     // ------------------------------------------------------------ TX frames
@@ -1866,6 +1915,8 @@ struct phy_core::impl {
             e = std::min(e, tx_next_start - GEN_LEAD);
         if (tx_on && !D_known)
             e = std::min(e, cal_next);
+        if (slip_seg != NEVER)
+            e = std::min(e, slip_seg + CAL_SEG);
         if (state == st::coord && listen_from != NEVER)
             e = std::min(e, sc_on ? listen_to : listen_from);
         return e;
@@ -1893,6 +1944,10 @@ struct phy_core::impl {
             }
             if (tx_on && tx_next_start != NEVER && n_abs >= tx_next_start - GEN_LEAD) {
                 gen_tx();
+                did = true;
+            }
+            if (slip_seg != NEVER && n_abs >= slip_seg + CAL_SEG) {
+                slip_segment_sent();
                 did = true;
             }
             if (tx_on && !D_known && n_abs >= cal_next) {
@@ -2076,6 +2131,12 @@ void phy_core::set_half_duplex(bool hd)
 {
     // a coordinator applies it from its next frame, anyone else asks the coordinator
     d->cfg.half_duplex = hd;
+}
+
+void phy_core::report_slip(const std::string& side)
+{
+    d->slip_reported(side);
+    d->next_event = d->compute_next_event();
 }
 
 } // namespace ofdma_mesh

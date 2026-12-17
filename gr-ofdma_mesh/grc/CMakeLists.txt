@@ -15,4 +15,5 @@ install(FILES
     ofdma_mesh_e200_radio.block.yml
     ofdma_mesh_fake_air.block.yml
     ofdma_mesh_mac.block.yml
+    ofdma_mesh_slip_watch.block.yml
     DESTINATION share/gnuradio/grc/blocks)

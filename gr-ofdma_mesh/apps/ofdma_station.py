@@ -79,7 +79,8 @@ class station_flowgraph(gr.top_block):
             tx_attenuation_db=args.tx_att,
             rx_gain_mode=args.rx_gain_mode,
             rx_gain_db=args.rx_gain,
-            buffer_size=args.buffer,
+            buffer_size=args.rx_buffer,
+            tx_buffer_size=args.tx_buffer,
             hub_host=args.hub,
             hub_base_port=args.base_port,
         )
@@ -103,6 +104,13 @@ class station_flowgraph(gr.top_block):
         self.connect(self.phy, self.radio)
         self.msg_connect((self.phy, "rx_job"), (self.dec, "job"))
         self.msg_connect((self.phy, "log"), (self.logs, "log"))
+        # the radio's own underflow/overflow flags: the PHY measures its loop delay
+        # again at once instead of waiting for its echo to drift away
+        self.slips = None
+        if args.radio == "real" and args.slip_watch:
+            self.slips = ofdma_mesh.slip_watch(uri=self.radio.uri)
+            self.msg_connect((self.slips, "control"), (self.phy, "control"))
+            self.msg_connect((self.slips, "log"), (self.logs, "log"))
         if args.mac:
             hd = "on" if args.half_duplex else args.duplex
             self.mac = ofdma_mesh.mac(
@@ -161,9 +169,19 @@ def status_dict(s):
             "sync_losses",
             "sync_searches",
             "sync_slips",
+            "radio_slips",
+            "echo_remeasures",
             "samples",
         )
     }
+
+
+def delay_text(st):
+    """Loop delay, plus the slips seen so far when there were any."""
+    t = "D=%d" % st["echo_delay"]
+    if st.get("radio_slips") or st.get("echo_remeasures"):
+        t += " (radio slips %d, re-measured %d)" % (st.get("radio_slips", 0), st.get("echo_remeasures", 0))
+    return t
 
 
 def status_line(tb, st, ts, prev):
@@ -182,9 +200,9 @@ def status_line(tb, st, ts, prev):
     role = st["state"]
     if role == "synced":
         role += " to %d" % st["coord_id"]
-    return "%s | D=%d cfo=%+.0f Hz | hears %s | sent %d rx %s fail %d bad %d%s" % (
+    return "%s | %s cfo=%+.0f Hz | hears %s | sent %d rx %s fail %d bad %d%s" % (
         role,
-        st["echo_delay"],
+        delay_text(st),
         st["cfo_hz"],
         heard or "nobody",
         c["sent"],
@@ -218,9 +236,9 @@ def mac_line(st, rep, prev):
     if prev is not None:
         dt = max(1e-6, time.time() - prev[0])
         rate = " %.1f kb/s in" % ((c.get("rx_bytes", 0) - prev[1]) * 8 / dt / 1e3)
-    return "%s | D=%d | links %s | sdu rx %d done %d failed %d | tb rx %d fail %d | queued %d B%s" % (
+    return "%s | %s | links %s | sdu rx %d done %d failed %d | tb rx %d fail %d | queued %d B%s" % (
         role,
-        st["echo_delay"],
+        delay_text(st),
         ", ".join(links) or "none",
         c.get("rx_sdu", 0),
         c.get("sdu_done", 0),
@@ -242,14 +260,23 @@ def main(argv=None):
     ap.add_argument("--tx-att", type=float, default=10.0, help="TX attenuation dB (real radio)")
     ap.add_argument("--rx-gain", type=float, default=40.0, help="RX gain dB (real radio)")
     ap.add_argument("--rx-gain-mode", default="manual")
-    ap.add_argument("--buffer", type=int, default=8192, help="IIO buffer samples (real radio)")
+    ap.add_argument("--tx-buffer", type=int, default=32768,
+                    help="TX IIO buffer samples (real radio); bigger = fewer underflows, longer loop delay")
+    ap.add_argument("--rx-buffer", type=int, default=16384, help="RX IIO buffer samples (real radio)")
+    ap.add_argument("--buffer", type=int, default=0,
+                    help="set both IIO buffers to this many samples (the old single setting)")
+    ap.add_argument("--no-slip-watch", dest="slip_watch", action="store_false",
+                    help="do not read the radio's underflow/overflow flags")
+    ap.add_argument("--realtime", action="store_true",
+                    help="ask the OS for real-time priority for GNU Radio's threads (may need permission)")
     ap.add_argument("--hub", default="127.0.0.1", help="Fake Air hub host (fake radio)")
     ap.add_argument("--base-port", type=int, default=55500, help="Fake Air base port")
     ap.add_argument("--half-duplex", action="store_true", help="ask for half duplex (the whole network switches while any station asks)")
     ap.add_argument("--never-coordinator", action="store_true")
     ap.add_argument("--listen", type=float, default=1.0, help="seconds to listen before coordinating")
     ap.add_argument("--echo-delay", type=int, default=-1, help="known loop delay (-1 = measure)")
-    ap.add_argument("--max-echo-delay", type=int, default=196608)
+    ap.add_argument("--max-echo-delay", type=int, default=196608,
+                    help="loop delay search range in samples (raised to fit big IIO buffers)")
     ap.add_argument("--ldpc-iterations", type=int, default=20)
     ap.add_argument("--link-test", action="store_true", help="send numbered test blocks")
     ap.add_argument("--mac", action="store_true", help="run the MAC (for apps) instead of the link test")
@@ -274,9 +301,23 @@ def main(argv=None):
         ap.error("--mac and --link-test cannot run together")
     if args.app_port < 0:
         args.app_port = 56100 + args.id
+    if args.buffer > 0:
+        args.tx_buffer = args.rx_buffer = args.buffer
+    if args.radio == "real":
+        # the loop delay is about 4 TX buffers plus an RX buffer; the search must reach it
+        need = 5 * args.tx_buffer + 2 * args.rx_buffer
+        if need > args.max_echo_delay:
+            print("[station %d] IIO buffers TX %d RX %d: loop delay search raised to %d samples"
+                  % (args.id, args.tx_buffer, args.rx_buffer, need), flush=True)
+            args.max_echo_delay = need
     if not args.gr_log:
         gr.logging().set_default_level(gr.log_levels.warn)
 
+    if args.realtime:
+        r = gr.enable_realtime_scheduling()
+        print("[station %d] real-time scheduling %s" % (
+            args.id, "on" if r == gr.RT_OK else "not allowed (run as admin, or set rtprio in limits.conf on Linux)"),
+            flush=True)
     tb = station_flowgraph(args)
     stop = threading.Event()
 
@@ -286,7 +327,8 @@ def main(argv=None):
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
 
-    where = ("hub %s:%d" % (args.hub, args.base_port)) if args.radio == "fake" else args.uri
+    where = ("hub %s:%d" % (args.hub, args.base_port)) if args.radio == "fake" else (
+        "%s, IIO buffers TX %d RX %d" % (args.uri, args.tx_buffer, args.rx_buffer))
     if args.mac:
         print("[station %d] %s radio, %s, MAC on, apps at %s" % (
             args.id, args.radio, where,

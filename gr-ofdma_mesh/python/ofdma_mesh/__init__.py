@@ -21,6 +21,7 @@ except ModuleNotFoundError:
 
 # import any pure python here
 from .e200_radio import e200_radio, hub_addresses
+from .slip_watch import slip_watch
 from .link_test import link_test
 from .console import station_console
 from .mac import mac

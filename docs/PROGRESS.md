@@ -111,6 +111,17 @@ Last updated 17 Dec 2026.
 - Tests, all passing in the cloud: ctest 10/10, chat tests wire, engine, calls, radio, `test_app_smoke` offscreen, `e2e_fake_air.py` with 5 stations (264 messages, no problems), and a 2-station half-duplex MAC run with station 0 killed and restarted (no problems). Game tests were not rerun (no game code changed).
 - Still to check on radios: rebuild both stations, run them again and watch for the PHY lines `own echo lost` / `own echo is N samples off` followed by `loop delay measured`, which show a slip being caught.
 
+## Lessons from WaveLink: buffers and slip watch
+
+**17 Dec, cloud** (from the WaveLink CDMA project, which ran on the same E200s and computers)
+- What WaveLink found: underruns on the transmit side were the main cause of sudden loop delay jumps; a 65536-sample TX buffer at 4 MS/s (16 ms) gave zero underruns where 16k and 32k did not; the MacBook had real underruns at 32k; an Ubuntu laptop on battery lost RX buffers; a delay jump could also come with no flag at all; very close range (0.5 m) at rx-gain 40 / tx-att 10 overloaded the receiver and dropped the SNR by about 3 dB.
+- Adopted here: separate IIO buffers, TX 32768 (17 ms at 1.92 MS/s) and RX 16384, with `--tx-buffer` and `--rx-buffer` (`--buffer N` still sets both); a `slip_watch` block that reads the radio's underflow and overflow flags ten times a second and tells the PHY at once (TX underflow: measure the loop delay again after one more full-power segment; RX overflow on a follower: find the coordinator's timing again); `--realtime` asks the OS for real-time scheduling; the station's status lines show `radio slips N, re-measured M`.
+- Over Fake Air with a 130000-sample coordinator delay, a reported 15000-sample jump at the coordinator brought its own loop delay back in 0.18 s instead of 0.30 s through the echo-lost check; a follower's reported jump in 0.18 s instead of 0.45 s.
+- Not adopted yet: excusing frame losses next to a slip in link adaptation, timing feedback from the coordinator, and requiring two agreeing measurements before trusting a new loop delay.
+- New tests: ctests `qa_phy_slip_report` and `qa_phy_slip_report_hd` (`qa_phy --slip-report`), and `qa_slip_watch` (fake register: flags become reports and are cleared, stale flags at start are ignored, no radio turns the watch off with a log line).
+- Tests, all passing in the cloud: ctest 13/13, chat tests wire, engine, calls, radio, `test_app_smoke` offscreen, `e2e_fake_air.py` with 5 stations (262 messages, no problems), and a 2-station half-duplex MAC run with station 0 killed and restarted (no problems). Game tests were not rerun (no game code changed). The slip watch could not be tried against a real E200 register in the cloud.
+- Still to check on radios: rebuild on both PCs, run with the new defaults (no `--buffer`), keep the Ubuntu laptop plugged in, and watch for `radio TX underflow` / `radio RX overflow` lines followed by `loop delay measured`. If the SNR still drops at close range, try `--rx-gain 30 --tx-att 20`.
+
 ## Known gaps
 
 - Real E200 on-air test not done (Step 1's last check).

@@ -1,0 +1,36 @@
+id: ofdma_mesh_slip_watch
+label: OFDMA Slip Watch
+category: '[OFDMA Mesh]'
+flags: [ python ]
+
+documentation: |-
+    Reads the E200's TX underflow and RX overflow flags ten times a second and
+    sends {"slip": "tx"} or {"slip": "rx"} to the mesh PHY's control port, which
+    then measures its loop delay again at once. Off for a fake radio.
+
+parameters:
+-   id: uri
+    label: E200 IIO URI
+    dtype: string
+    default: ip:192.168.1.10
+-   id: enabled
+    label: Enabled
+    dtype: raw
+    default: 'True'
+-   id: interval
+    label: Read interval (s)
+    dtype: real
+    default: '0.1'
+    hide: part
+
+outputs:
+-   domain: message
+    id: control
+    optional: true
+-   domain: message
+    id: log
+    optional: true
+
+templates:
+    imports: from gnuradio import ofdma_mesh
+    make: ofdma_mesh.slip_watch(uri=${uri}, interval=${interval}, enabled=${enabled})

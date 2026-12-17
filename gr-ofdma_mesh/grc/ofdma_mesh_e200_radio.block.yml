@@ -48,9 +48,14 @@ parameters:
     dtype: real
     default: '40'
 -   id: buffer_size
-    label: IIO buffer (samples)
+    label: RX IIO buffer (samples)
     dtype: int
-    default: '8192'
+    default: '16384'
+    hide: part
+-   id: tx_buffer_size
+    label: TX IIO buffer (samples)
+    dtype: int
+    default: '32768'
     hide: part
 -   id: hub_host
     label: Fake Air host
@@ -74,7 +79,7 @@ outputs:
 
 templates:
     imports: from gnuradio import ofdma_mesh
-    make: ofdma_mesh.e200_radio(mode=${mode}, station_id=${station_id}, uri=${uri}, fc=${fc}, fs=${fs}, rf_bandwidth=${rf_bandwidth}, tx_attenuation_db=${tx_attenuation_db}, rx_gain_mode=${rx_gain_mode}, rx_gain_db=${rx_gain_db}, buffer_size=${buffer_size}, hub_host=${hub_host}, hub_base_port=${hub_base_port})
+    make: ofdma_mesh.e200_radio(mode=${mode}, station_id=${station_id}, uri=${uri}, fc=${fc}, fs=${fs}, rf_bandwidth=${rf_bandwidth}, tx_attenuation_db=${tx_attenuation_db}, rx_gain_mode=${rx_gain_mode}, rx_gain_db=${rx_gain_db}, buffer_size=${buffer_size}, tx_buffer_size=${tx_buffer_size}, hub_host=${hub_host}, hub_base_port=${hub_base_port})
     callbacks:
     - set_tx_attenuation_db(${tx_attenuation_db})
     - set_rx_gain_db(${rx_gain_db})

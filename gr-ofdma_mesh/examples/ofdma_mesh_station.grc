@@ -246,7 +246,7 @@ blocks:
   parameters:
     affinity: ''
     alias: ''
-    buffer_size: '8192'
+    buffer_size: '16384'
     comment: ''
     fc: fc
     fs: fs
@@ -260,6 +260,7 @@ blocks:
     rx_gain_mode: '"manual"'
     station_id: station_id
     tx_attenuation_db: tx_att
+    tx_buffer_size: '32768'
     uri: uri
   states:
     bus_sink: false
@@ -327,6 +328,24 @@ blocks:
     bus_source: false
     bus_structure: null
     coordinate: [744, 416]
+    rotation: 0
+    state: enabled
+- name: ofdma_mesh_slip_watch_0
+  id: ofdma_mesh_slip_watch
+  parameters:
+    affinity: ''
+    alias: ''
+    comment: ''
+    enabled: radio == "real"
+    interval: '0.1'
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    uri: uri
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [48, 560]
     rotation: 0
     state: enabled
 - name: ofdma_mesh_station_console_0
@@ -435,6 +454,8 @@ connections:
 - [ofdma_mesh_link_test_0, tx_tb, ofdma_mesh_mesh_phy_0, tx_tb]
 - [ofdma_mesh_mesh_phy_0, '0', ofdma_mesh_e200_radio_0, '0']
 - [ofdma_mesh_mesh_phy_0, log, ofdma_mesh_station_console_0, log]
+- [ofdma_mesh_slip_watch_0, control, ofdma_mesh_mesh_phy_0, control]
+- [ofdma_mesh_slip_watch_0, log, ofdma_mesh_station_console_0, log]
 - [ofdma_mesh_mesh_phy_0, rx_job, ofdma_mesh_tb_decoder_0, job]
 - [ofdma_mesh_mesh_phy_0, status, ofdma_mesh_station_console_0, status]
 - [ofdma_mesh_mesh_phy_0, tb_reject, ofdma_mesh_link_test_0, reject]

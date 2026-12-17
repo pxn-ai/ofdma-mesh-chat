@@ -1,5 +1,6 @@
 '[OFDMA Mesh]':
 - ofdma_mesh_e200_radio
+- ofdma_mesh_slip_watch
 - ofdma_mesh_mesh_phy
 - ofdma_mesh_tb_decoder
 - ofdma_mesh_mac

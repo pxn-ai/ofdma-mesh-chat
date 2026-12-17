@@ -19,7 +19,7 @@ add_subdirectory(bindings)
 ########################################################################
 # Install python sources
 ########################################################################
-gr_python_install(FILES __init__.py e200_radio.py link_test.py console.py mac_core.py mac.py
+gr_python_install(FILES __init__.py e200_radio.py link_test.py console.py mac_core.py mac.py slip_watch.py
                   mac_client.py traffic.py DESTINATION ${GR_PYTHON_DIR}/gnuradio/ofdma_mesh)
 
 ########################################################################
@@ -47,3 +47,9 @@ set_tests_properties(ofdma_mesh_qa_mac_core PROPERTIES TIMEOUT 1200)
 add_test(NAME ofdma_mesh_qa_mac_radio
          COMMAND ${PYTHON_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/qa_mac_radio.py)
 set_tests_properties(ofdma_mesh_qa_mac_radio PROPERTIES TIMEOUT 120)
+
+# The radio's underflow/overflow flags -> slip reports for the PHY (fake registers)
+add_test(NAME ofdma_mesh_qa_slip_watch
+         COMMAND ${PYTHON_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/qa_slip_watch.py)
+set_tests_properties(ofdma_mesh_qa_slip_watch PROPERTIES TIMEOUT 120)
+

@@ -20,6 +20,8 @@
  *       skips -N samples: like a TX underflow or an RX overflow on a real radio)
  *     --cut A:B:T0:T1 (no signal between stations A and B from T0 to T1 seconds)
  *     --hd-on I:T (station I asks for half duplex from T seconds, like the app's switch)
+ *     --slip-report S (each --rx-jump is also reported to that station's PHY S seconds
+ *               later, like slip_watch reading the radio's underflow/overflow flags)
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -74,6 +76,7 @@ struct options {
     std::map<int, double> hd_on;     // station -> asks for half duplex from (s)
     struct jump_t { int i; double t; int n; };
     std::vector<jump_t> jumps;       // receive stream shifts (sample drops/inserts)
+    double slip_report = -1;         // report each jump to the PHY this many seconds later
 };
 
 // SINR thresholds (dB) for 10% BLER in AWGN with 996 data REs, from qa_codec --bler 400
@@ -178,6 +181,8 @@ int main(int argc, char** argv)
             options::jump_t j{};
             if (std::sscanf(next(), "%d:%lf:%d", &j.i, &j.t, &j.n) == 3)
                 o.jumps.push_back(j);
+        } else if (s == "--slip-report") {
+            o.slip_report = std::atof(next());
         } else if (s == "--hd-on") {
             int i = 0;
             double t = 0;
@@ -283,6 +288,7 @@ int main(int argc, char** argv)
     std::vector<double> cut_saved(o.cuts.size(), 0.0);
     std::vector<bool> hd_done(N, false);
     std::vector<bool> jump_done(o.jumps.size(), false);
+    std::vector<int64_t> report_at(o.jumps.size(), -1); // when to report the jump (sample)
     std::vector<bool> use_fifo(N, false);
     std::vector<int64_t> drop_pending(N, 0);
     for (auto& kv : o.rx_delay)
@@ -365,6 +371,8 @@ int main(int argc, char** argv)
             if (jump_done[c] || now < (int64_t)(j.t * 1.92e6) || j.i < 0 || j.i >= N)
                 continue;
             jump_done[c] = true;
+            if (o.slip_report >= 0)
+                report_at[c] = now + (int64_t)(o.slip_report * 1.92e6);
             if (j.n > 0)
                 rx_fifo[j.i].insert(rx_fifo[j.i].begin(), (size_t)j.n, cf(0, 0));
             else
@@ -377,6 +385,12 @@ int main(int argc, char** argv)
             if (!o.quiet)
                 std::printf("[air t=%.3fs] station %d receive stream %s %d samples\n",
                             now / 1.92e6, j.i, j.n > 0 ? "delayed by" : "skips", std::abs(j.n));
+        }
+        for (size_t c = 0; c < o.jumps.size(); c++) {
+            if (report_at[c] < 0 || now < report_at[c])
+                continue;
+            report_at[c] = -1;
+            phy[o.jumps[c].i]->report_slip(o.jumps[c].n > 0 ? "tx" : "rx");
         }
         for (size_t c = 0; c < o.cuts.size(); c++) {
             const auto& ct = o.cuts[c];
@@ -518,7 +532,8 @@ int main(int argc, char** argv)
     for (int i = 0; i < N; i++) {
         const auto s = phy[i]->status();
         std::printf("station %d: %-11s coord %d frame %4d cfo %+8.1f Hz D %6d echo err %+.2f "
-                    "ctrl ok %llu fail %llu tb sent %llu jobs %llu sync losses %llu searches %llu slips %llu\n",
+                    "ctrl ok %llu fail %llu tb sent %llu jobs %llu sync losses %llu searches %llu slips %llu "
+                    "radio slips %llu re-measures %llu\n",
                     i,
                     s.state.c_str(),
                     s.coord_id,
@@ -532,7 +547,9 @@ int main(int argc, char** argv)
                     (unsigned long long)s.jobs,
                     (unsigned long long)s.sync_losses,
                     (unsigned long long)s.sync_searches,
-                    (unsigned long long)s.sync_slips);
+                    (unsigned long long)s.sync_slips,
+                    (unsigned long long)s.radio_slips,
+                    (unsigned long long)s.echo_remeasures);
     }
     std::printf("link results in the measurement window (src -> dst: decoded/sent, mean SINR):\n");
     int total_sent = 0, total_ok = 0;
