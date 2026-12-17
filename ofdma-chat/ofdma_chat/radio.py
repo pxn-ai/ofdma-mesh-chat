@@ -159,7 +159,7 @@ class RadioView:
             "framesPerSec": self.frames_per_second() or 0.0,
             "halfDuplex": bool(report.get("half_duplex")),
         }
-        psd = [(_f(v, -80.0)) for v in (ev.get("psd_dbfs") or [])]
+        psd = [(_f(v, -100.0)) for v in (ev.get("psd_dbfs") or [])]
         out["psd"] = psd if live else []
         bands = []
         for sb in range(MAX_STATIONS):

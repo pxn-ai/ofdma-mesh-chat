@@ -149,5 +149,13 @@ class BridgeRadio(unittest.TestCase):
         self.assertEqual(len(got[id(watcher)]), 1)
 
 
+class TestMacStart(unittest.TestCase):
+    def test_duplex_mode_at_start(self):
+        """A station started with --duplex on or off must not fail in the MAC's first log line."""
+        for mode in ("on", "off", "auto"):
+            blk = mac.mac(station_id=2, app_port=0, half_duplex=mode)
+            self.assertEqual(blk.errors, 0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

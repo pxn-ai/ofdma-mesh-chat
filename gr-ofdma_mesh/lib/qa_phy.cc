@@ -13,6 +13,13 @@
  *               network whose frame counter has wrapped past 1024)
  *     --ppm X (max clock error)  --taps L  --self dB  --verbose  --quiet
  *     --stats-json FILE (write station 0's receive statistics of the measurement window)
+ *     --rx-delay I:N (N extra samples of receive latency at station I, like a big
+ *               IIO buffer: its loop delay grows by N)
+ *     --late I:T (station I is switched off until T seconds)
+ *     --rx-jump I:T:N (at T, station I's receive stream is delayed by N samples, or
+ *       skips -N samples: like a TX underflow or an RX overflow on a real radio)
+ *     --cut A:B:T0:T1 (no signal between stations A and B from T0 to T1 seconds)
+ *     --hd-on I:T (station I asks for half duplex from T seconds, like the app's switch)
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -26,6 +33,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <memory>
 #include <random>
@@ -59,6 +67,13 @@ struct options {
     double agc_dbfs = 999; // override the AGC target
     int adc_bits = 0;      // override the converters' resolution
     std::string stats_json; // write station 0's receive statistics here
+    std::map<int, int> rx_delay;     // station -> extra receive latency (samples)
+    std::map<int, double> late;      // station -> switched on at (s)
+    struct cut_t { int a, b; double t0, t1; };
+    std::vector<cut_t> cuts;         // link outages
+    std::map<int, double> hd_on;     // station -> asks for half duplex from (s)
+    struct jump_t { int i; double t; int n; };
+    std::vector<jump_t> jumps;       // receive stream shifts (sample drops/inserts)
 };
 
 // SINR thresholds (dB) for 10% BLER in AWGN with 996 data REs, from qa_codec --bler 400
@@ -146,6 +161,29 @@ int main(int argc, char** argv)
             o.adc_bits = std::atoi(next());
         else if (s == "--stats-json")
             o.stats_json = next();
+        else if (s == "--rx-delay") {
+            int i = 0, n = 0;
+            if (std::sscanf(next(), "%d:%d", &i, &n) == 2)
+                o.rx_delay[i] = n;
+        } else if (s == "--late") {
+            int i = 0;
+            double t = 0;
+            if (std::sscanf(next(), "%d:%lf", &i, &t) == 2)
+                o.late[i] = t;
+        } else if (s == "--cut") {
+            options::cut_t c{};
+            if (std::sscanf(next(), "%d:%d:%lf:%lf", &c.a, &c.b, &c.t0, &c.t1) == 4)
+                o.cuts.push_back(c);
+        } else if (s == "--rx-jump") {
+            options::jump_t j{};
+            if (std::sscanf(next(), "%d:%lf:%d", &j.i, &j.t, &j.n) == 3)
+                o.jumps.push_back(j);
+        } else if (s == "--hd-on") {
+            int i = 0;
+            double t = 0;
+            if (std::sscanf(next(), "%d:%lf", &i, &t) == 2)
+                o.hd_on[i] = t;
+        }
     }
     if (o.failover && o.seconds < 9)
         o.seconds = 9;
@@ -228,6 +266,32 @@ int main(int argc, char** argv)
         phy.emplace_back(new phy_core(pc));
     }
 
+    // --rx-delay: a FIFO of zeros in front of the station's receiver
+    std::vector<std::deque<cf>> rx_fifo(N);
+    for (auto& kv : o.rx_delay)
+        if (kv.first >= 0 && kv.first < N)
+            rx_fifo[kv.first].assign((size_t)std::max(0, kv.second), cf(0, 0));
+    // --late: off until its time
+    std::vector<bool> late_on(N, true);
+    for (auto& kv : o.late)
+        if (kv.first >= 0 && kv.first < N) {
+            late_on[kv.first] = false;
+            air.set_enabled(kv.first, false);
+            phy[kv.first]->set_enabled(false);
+        }
+    std::vector<int> cut_state(o.cuts.size(), 0); // 0 before, 1 cut, 2 restored
+    std::vector<double> cut_saved(o.cuts.size(), 0.0);
+    std::vector<bool> hd_done(N, false);
+    std::vector<bool> jump_done(o.jumps.size(), false);
+    std::vector<bool> use_fifo(N, false);
+    std::vector<int64_t> drop_pending(N, 0);
+    for (auto& kv : o.rx_delay)
+        if (kv.first >= 0 && kv.first < N)
+            use_fifo[kv.first] = true;
+    for (auto& j : o.jumps)
+        if (j.i >= 0 && j.i < N)
+            use_fifo[j.i] = true;
+
     std::vector<uint32_t> counter(N, 1);
     std::map<uint64_t, std::pair<int, uint32_t>> tb_meta; // tb id -> (mcs, counter)
     std::map<std::pair<int, uint32_t>, bool> counted;     // (src, counter) sent in window
@@ -284,9 +348,71 @@ int main(int argc, char** argv)
             air.set_enabled(N - 1, true);
         }
         for (int i = 0; i < N; i++) {
+            if (!late_on[i] && now >= (int64_t)(o.late[i] * 1.92e6)) {
+                late_on[i] = true;
+                air.set_enabled(i, true);
+                phy[i]->set_enabled(true);
+            }
+            if (!hd_done[i] && o.hd_on.count(i) && now >= (int64_t)(o.hd_on[i] * 1.92e6)) {
+                hd_done[i] = true;
+                phy[i]->set_half_duplex(true);
+                if (!o.quiet)
+                    std::printf("[air t=%.3fs] station %d asks for half duplex\n", now / 1.92e6, i);
+            }
+        }
+        for (size_t c = 0; c < o.jumps.size(); c++) {
+            const auto& j = o.jumps[c];
+            if (jump_done[c] || now < (int64_t)(j.t * 1.92e6) || j.i < 0 || j.i >= N)
+                continue;
+            jump_done[c] = true;
+            if (j.n > 0)
+                rx_fifo[j.i].insert(rx_fifo[j.i].begin(), (size_t)j.n, cf(0, 0));
+            else
+                for (int m = 0; m < -j.n; m++) {
+                    if (!rx_fifo[j.i].empty())
+                        rx_fifo[j.i].pop_front();
+                    else
+                        drop_pending[j.i]++;
+                }
+            if (!o.quiet)
+                std::printf("[air t=%.3fs] station %d receive stream %s %d samples\n",
+                            now / 1.92e6, j.i, j.n > 0 ? "delayed by" : "skips", std::abs(j.n));
+        }
+        for (size_t c = 0; c < o.cuts.size(); c++) {
+            const auto& ct = o.cuts[c];
+            if (cut_state[c] == 0 && now >= (int64_t)(ct.t0 * 1.92e6)) {
+                cut_state[c] = 1;
+                cut_saved[c] = -air.link_gain_db(ct.a, ct.b);
+                air.set_link_loss_db(ct.a, ct.b, 200.0);
+                if (!o.quiet)
+                    std::printf("[air t=%.3fs] link %d-%d cut\n", now / 1.92e6, ct.a, ct.b);
+            } else if (cut_state[c] == 1 && now >= (int64_t)(ct.t1 * 1.92e6)) {
+                cut_state[c] = 2;
+                air.set_link_loss_db(ct.a, ct.b, cut_saved[c]);
+                if (!o.quiet)
+                    std::printf("[air t=%.3fs] link %d-%d back\n", now / 1.92e6, ct.a, ct.b);
+            }
+        }
+        for (int i = 0; i < N; i++) {
             const int k = air.pull_rx(i, rx.data(), CH);
             if (k == 0)
                 continue;
+            if (use_fifo[i]) {
+                for (int m = 0; m < k; m++) {
+                    if (drop_pending[i] > 0)
+                        drop_pending[i]--;
+                    else
+                        rx_fifo[i].push_back(rx[m]);
+                }
+                for (int m = 0; m < k; m++) {
+                    if (rx_fifo[i].empty()) {
+                        rx[m] = cf(0, 0);
+                    } else {
+                        rx[m] = rx_fifo[i].front();
+                        rx_fifo[i].pop_front();
+                    }
+                }
+            }
             phy[i]->work(rx.data(), tx.data(), k);
             air.push_tx(i, tx.data(), k);
 
@@ -507,12 +633,19 @@ int main(int argc, char** argv)
     if (o.quick) {
         bool pass = ratio > 0.97 && false_pass == 0 && total_sent > 100 && stats_ok;
         // after a failover station 1 keeps the network; station 0 rejoins it
-        const int expect_coord = o.failover ? 1 : 0;
+        // with --late stations, the first station on from the start takes the role
+        int expect_coord = o.failover ? 1 : 0;
+        if (!o.failover)
+            while (expect_coord < N - 1 && o.late.count(expect_coord))
+                expect_coord++;
         for (int i = 0; i < N; i++) {
             const auto s = phy[i]->status();
             pass &= s.echo_delay >= 0;
             pass &= (s.state == "coordinator") == (i == expect_coord);
             pass &= s.coord_id == expect_coord;
+            if (!o.quiet || std::getenv("QA_WHY"))
+                std::printf("check station %d: state %s coord %d echo %d (expect coordinator %d)\n", i,
+                            s.state.c_str(), s.coord_id, (int)s.echo_delay, expect_coord);
         }
         std::printf("%s\n", pass ? "PASS" : "FAIL");
         return pass ? 0 : 1;

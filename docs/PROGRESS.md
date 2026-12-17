@@ -99,6 +99,18 @@ Last updated 17 Dec 2026.
 - Screenshots: `screens/21-radio-network.png`, `22-radio-stats.png`, `23-radio-stations.png`, `24-radio-weak-link.png`. `tests/radio_screens.py` makes them again.
 - Still to check on real radios: the spectrum and EVM with the E200's own gain control and real noise, and the page on the Mac screen.
 
+## First radio run: one-way link
+
+**17 Dec, cloud** (from screenshots of the first E200 run: MacBook = station 1, coordinator, `--buffer 32768`; Ubuntu PC = station 0, default buffer)
+- What was seen: Ubuntu heard the Mac at 25 dB SINR and 256-QAM, but the Mac never decoded Ubuntu (station 0 "not heard", MCS in "–") although Ubuntu's sub-band stood about 30 dB above the noise on the Mac's spectrum. Chat from Ubuntu had reached the Mac a few minutes before, so the link worked and then went one-way.
+- Most likely cause, reproduced over Fake Air: samples lost or added between the Ubuntu PC and its E200 (an IIO overflow or underflow) moved Ubuntu's loop delay. Ubuntu re-locked to the Mac's sync but kept transmitting with the old loop delay, so its frames reached the Mac hundreds of samples off the frame grid: energy on the spectrum, nothing decodable. Two checks that should have caught it could not fire: a noise-level pilot estimate (-7 dB) counted as "own echo found", and in half duplex the echo was only compared with the coordinator in frames where the coordinator was readable, which is never in the follower's own turn. With the Mac in half duplex and hearing no one, it also gave itself every frame, so a returning station could only be heard under the Mac's own transmission.
+- Fixes (PHY): own echo counts as found only above 10 dB SINR; a follower checks its echo against the coordinator's last good timing when the coordinator is not readable; half duplex has a join frame every 8th frame where scheduled stations stay quiet and an unlisted station says hello. Over Fake Air with a 72 ms coordinator loop delay, a 1000-sample slip at the follower in half duplex went from 0 of 238 blocks decoded to 100% (it re-measures its loop delay within 0.4 s); a 37-sample slip in full duplex went from 15 of 472 to 100%.
+- Also fixed: the spectrum read about 21 dB too high (averaged per frame instead of per symbol; the app's axis is now -100 to -10 dBFS), and starting a station with `--duplex on` or `off` crashed in the MAC's first log line.
+- The 72.65 ms loop delay on the Mac is the 32768-sample IIO buffers (about 4 TX buffers plus one RX buffer at 1.92 MS/s). It is within the 102 ms limit and harmless by itself; with the default 8192 it is about 20 ms. Different loop delays on the two stations are fine (each measures its own).
+- New `qa_phy` options for these cases: `--rx-delay`, `--rx-jump`, `--late`, `--cut`, `--hd-on`; new ctests `qa_phy_slip_hd` and `qa_phy_slip`, and a MAC start test in `qa_mac_radio`.
+- Tests, all passing in the cloud: ctest 10/10, chat tests wire, engine, calls, radio, `test_app_smoke` offscreen, `e2e_fake_air.py` with 5 stations (264 messages, no problems), and a 2-station half-duplex MAC run with station 0 killed and restarted (no problems). Game tests were not rerun (no game code changed).
+- Still to check on radios: rebuild both stations, run them again and watch for the PHY lines `own echo lost` / `own echo is N samples off` followed by `loop delay measured`, which show a slip being caught.
+
 ## Known gaps
 
 - Real E200 on-air test not done (Step 1's last check).

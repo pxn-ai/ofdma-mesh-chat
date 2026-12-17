@@ -87,6 +87,13 @@ add_test(NAME ofdma_mesh_qa_phy_half_duplex COMMAND qa_phy --quick --quiet --hd 
 add_test(NAME ofdma_mesh_qa_phy_failover COMMAND qa_phy --quick --quiet --failover --stations 4)
 add_test(NAME ofdma_mesh_qa_phy_merge COMMAND qa_phy --quick --quiet --merge --stations 4)
 add_test(NAME ofdma_mesh_qa_phy_hd_rejoin COMMAND qa_phy --quick --quiet --hd --rejoin --stations 5 --loss 28)
+# samples lost or added between the host and the radio at a follower (an E200
+# buffer overflow or underflow): it must notice and measure its loop delay again,
+# in half duplex too. The coordinator has a USB-sized loop delay (72 ms).
+add_test(NAME ofdma_mesh_qa_phy_slip_hd COMMAND qa_phy --quick --quiet --hd --stations 2 --late 0:2
+         --rx-delay 1:130000 --rx-jump 0:5:1000 --seconds 12 --from 7)
+add_test(NAME ofdma_mesh_qa_phy_slip COMMAND qa_phy --quick --quiet --stations 2 --late 0:2
+         --rx-delay 1:130000 --rx-jump 0:5:37 --seconds 12 --from 7)
 # speed of the Fake Air channel model (not a test)
 add_executable(bench_air bench_air.cc)
 target_link_libraries(bench_air gnuradio-ofdma_mesh)

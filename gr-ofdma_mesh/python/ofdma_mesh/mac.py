@@ -119,9 +119,9 @@ class mac(gr.basic_block):
         self.status_interval = float(status_interval)
         self._lock = threading.RLock()
         self._logs = collections.deque(maxlen=2000)
+        self.now = 0.0  # before the core: setting the duplex mode logs a line
         self.core = MacCore(self.station_id, MacConfig(), log=self._log)
         self.core.set_half_duplex_mode(half_duplex)
-        self.now = 0.0
         self._outstanding = {}  # TB id -> wall time it went to the PHY
         self._tb_id = 1
         self._phy = {}  # last PHY status (as Python dict)

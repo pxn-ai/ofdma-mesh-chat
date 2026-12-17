@@ -6,8 +6,9 @@ Canvas {
     id: root
     property var psd: []
     property var bands: []
-    property real lo: -70
-    property real hi: 0
+    // one sub-band at -12 dBFS RMS puts about -33 dBFS in each of its bins
+    property real lo: -100
+    property real hi: -10
     renderStrategy: Canvas.Cooperative
     onPsdChanged: requestPaint()
     onBandsChanged: requestPaint()

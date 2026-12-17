@@ -65,6 +65,10 @@ constexpr int ECHO_AVG = 16;       // own-echo observations averaged before adju
 constexpr int ECHO_LOST_FRAMES = 30; // frames sent without finding our echo before re-measuring D
 constexpr int HEARD_FRAMES = 50;   // a station counts as active for this many frames
 constexpr double PRESENT_SINR_DB = -8.0;
+// Our own echo is far above the noise (tens of dB). A pilot estimate that only
+// just clears PRESENT_SINR_DB is noise, not our echo: below this we count the
+// echo as missing.
+constexpr double ECHO_FOUND_DB = 10.0;
 constexpr int64_t NEVER = std::numeric_limits<int64_t>::max();
 constexpr double TWO_PI = 2.0 * M_PI;
 
@@ -416,6 +420,11 @@ struct phy_core::impl {
     double echo_err_last = 0;
     int echo_bad = 0;
     int echo_missing = 0;  // frames we sent whose echo was not found
+    // A follower's echo is aligned to the coordinator's timing. In half duplex the
+    // coordinator is silent (sync symbol only) in our own frames, and after a
+    // sample slip our misaligned echo can hide it: keep its last good timing.
+    double coord_tau_ref = 0;
+    bool coord_tau_ok = false;
 
     // neighbours
     std::array<int64_t, MAX_STATIONS> last_heard;
@@ -553,10 +562,23 @@ struct phy_core::impl {
         return m;
     }
 
+    // In half duplex every JOIN_EVERY-th frame belongs to no one in the schedule:
+    // the coordinator and its members stay quiet (sync symbol only), and a station
+    // the coordinator does not list yet sends there and only there. Without it a
+    // coordinator that has lost everyone (a fade, a follower's sample slip) gives
+    // itself every frame and could only hear a returning station under its own
+    // transmission. 1024 is a multiple of 8, so the frame-number wrap keeps the rhythm.
+    static constexpr int JOIN_EVERY = 8;
+    static bool join_frame(int64_t f) { return (int)((f & 1023) % JOIN_EVERY) == JOIN_EVERY - 1; }
+
     bool data_allowed(int64_t f) const
     {
         if (!hd)
             return true;
+        if (state != st::coord && !(coord_active_mask & (1 << me)))
+            return join_frame(f); // not scheduled yet: say hello in the join frames
+        if (join_frame(f))
+            return false;
         int mask = state == st::coord ? my_active_mask() : coord_active_mask;
         mask |= 1 << me;
         int ids[MAX_STATIONS];
@@ -567,8 +589,10 @@ struct phy_core::impl {
         // Only the low 10 bits of the frame number are shared (control word): a
         // follower that locked later counts the high bits from its own start, so
         // the schedule must not depend on them. (1024 is not a multiple of 3 or 5:
-        // at the wrap one station misses one frame, the same for everyone.)
-        return ids[(int)((f & 1023) % n)] == me;
+        // at the wrap one station misses one frame, the same for everyone.) Turns
+        // are counted over the frames that are not join frames, so they rotate fairly.
+        const int k = (int)(f & 1023);
+        return ids[(k - k / JOIN_EVERY) % n] == me;
     }
 
     // ----------------------------------------------------------- state changes
@@ -661,6 +685,7 @@ struct phy_core::impl {
         sync_miss = 0;
         coord_ctrl_miss = 0;
         slip_votes = 0;
+        coord_tau_ok = false;
         hd = false;
         sc_on = false;
         acq_deadline = NEVER;
@@ -1309,7 +1334,7 @@ struct phy_core::impl {
                 for (int b = 0; b < FFT; b++)
                     psd_acc[(size_t)b] += std::norm(g[b]);
             }
-            psd_frames++;
+            psd_frames += N_SYM - 1; // counts symbols: the spectrum is a per-symbol average
         }
         chan_est est[MAX_STATIONS];
         for (int sb = 0; sb < MAX_STATIONS; sb++)
@@ -1448,13 +1473,20 @@ struct phy_core::impl {
 
         // ---- own echo: keep our transmissions aligned
         const tx_rec& rec = tx_frames[f & 255];
-        // A follower aligns its echo to the coordinator's; with the coordinator
-        // missing this frame (a listen gap, a fade) there is nothing to align to.
+        // A follower aligns its echo to the coordinator's timing. With the
+        // coordinator missing this frame (our own half-duplex turn, a listen gap, a
+        // fade, or hidden under our own misaligned echo) we check the echo against
+        // the coordinator's last good timing instead, and leave the fine loop alone.
         const bool coord_ok =
             state != st::synced || (sync_valid && est[coord_id].present && est[coord_id].sinr_db > 0);
+        if (state == st::synced && coord_ok) {
+            coord_tau_ref = est[coord_id].tau;
+            coord_tau_ok = true;
+        }
+        const bool echo_found = est[me].present && est[me].sinr_db > ECHO_FOUND_DB;
         // Our echo missing while we transmit means the loop delay jumped (samples lost
         // between the host and the radio, e.g. a buffer overflow): measure it again.
-        if (D_known && rec.frame == f && rec.subband && !est[me].present) {
+        if (D_known && rec.frame == f && rec.subband && !echo_found) {
             if (++echo_missing >= ECHO_LOST_FRAMES) {
                 log("own echo lost for %d frames, measuring the loop delay again", echo_missing);
                 echo_missing = 0;
@@ -1465,13 +1497,14 @@ struct phy_core::impl {
                 echo_acc = 0;
                 echo_cnt = 0;
             }
-        } else if (est[me].present) {
+        } else if (echo_found) {
             echo_missing = 0;
         }
-        if (D_known && rec.frame == f && rec.subband && est[me].present && coord_ok) {
+        const bool have_target = state != st::synced || coord_ok || coord_tau_ok;
+        if (D_known && rec.frame == f && rec.subband && echo_found && have_target) {
             double target = cfg.fft_backoff;
             if (state == st::synced)
-                target = est[coord_id].tau;
+                target = coord_ok ? est[coord_id].tau : coord_tau_ref;
             const double err = est[me].tau - target;
             if (std::fabs(err) > CP / 2) {
                 if (++echo_bad >= 8) {
@@ -1483,7 +1516,7 @@ struct phy_core::impl {
                     echo_acc = 0;
                     echo_cnt = 0;
                 }
-            } else {
+            } else if (coord_ok) {
                 echo_bad = 0;
                 echo_acc += err;
                 if (++echo_cnt >= ECHO_AVG) {
@@ -1499,6 +1532,8 @@ struct phy_core::impl {
                             reschedule_tx();
                     }
                 }
+            } else {
+                echo_bad = 0;
             }
         }
         sinr_last[me] = est[me].sinr_db;

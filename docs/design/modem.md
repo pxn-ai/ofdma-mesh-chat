@@ -40,6 +40,7 @@ Station *i* transmits only in sub-band *i* and receives all five. So one frame c
 2. **Lock.** Others lock their timing and frequency to the coordinator's sync symbol. The frequency offset is turned into a clock offset (one oscillator drives LO and sample clock on the AD9361), and the transmitter is pre-corrected.
 3. **Own-echo alignment.** Each station measures its loop delay D, the distance from a transmitted sample to its own echo in its receive stream, by correlating TX and RX history. While D is unknown it sends at -30 dB. It then transmits D samples ahead of the coordinator's frame boundary, so all five sub-bands arrive inside the cyclic prefix at every receiver. The FFT window starts 4 samples into the CP.
 4. **Tracking.** Timing and frequency are tracked every frame; sample slips follow the ±2 ppm drift. After 30 missed sync symbols a station re-acquires.
+   - **Loop delay jumps.** Samples lost or added between the host and the radio (an IIO buffer overflow or underflow) change D at once. A station that transmitted for 30 of its frames without finding its own echo (pilot SINR above 10 dB; an estimate just above the -8 dB presence threshold is noise), or whose echo sits more than CP/2 from the coordinator's timing for 8 frames, measures D again. A follower compares its echo with the coordinator's timing in the same frame when the coordinator is readable there, and otherwise with its last good timing: in half duplex the coordinator only sends its sync symbol in the follower's own frames, and a misaligned echo can hide the coordinator completely. (Before Dec 17 both checks could stall, leaving a follower sending at the wrong time for good: the coordinator saw its sub-band's energy but never decoded it, while the follower still heard the coordinator.)
 5. **Failover and merge.** If the coordinator goes quiet, the next station takes over within a few seconds. A coordinator leaves short silent gaps to listen for other coordinators, so two separate networks merge into one (this also cut sync-search CPU by about 98%).
 
 The transmit stream is clocked by the receive stream one sample for one, exactly like the AD9361, whose RX and TX share one clock. The core is independent of the GNU Radio scheduler, so the C++ tests run it directly.
@@ -49,6 +50,7 @@ The transmit stream is clocked by the receive stream one sample for one, exactly
 - Each station hears its own signal far louder than its peers. Guard subcarriers, exact alignment and per-link MCS handle most of it.
 - **IQ image canceller:** the radio's IQ imbalance mirrors a station's own strong echo onto the opposite sub-band (pairs 0/4 and 1/3). The canceller removes that image using the station's known transmit signal. In the worst layout it lifted those links from 4 dB to 14 dB SINR.
 - **Network half duplex:** when any station asks for it, the coordinator switches the whole network to half duplex, where stations take turns frame by frame. The MAC decides when to ask (see `mac.md`). The PHY tells the MAC when its next turn is, so TBs are not built stale.
+  - Turns go round the stations in the coordinator's active mask (heard in the last 50 frames). Every 8th frame (`(f & 1023) % 8 == 7`) is a **join frame**: the coordinator and its members only send the sync symbol, and a station the coordinator does not list yet sends there and only there. Without it, a coordinator that had lost everyone (a fade, a follower's sample slip) took every frame for itself and could only hear a returning station under its own transmission. Half duplex now carries 7/8 of the frames.
 
 ## Receiver
 
@@ -77,7 +79,7 @@ A simulated room for up to five fake E200s, sample by sample:
 
 ### Receive stats (`take_rx_stats`, `mesh_phy` port `stats`)
 
-Measured while receiving, local only. Per report (every `stats_interval`, 0.25 s): the frame count, the power of every FFT bin in dBFS averaged over the frames, and for each station heard: frames and data frames, mean pilot SINR, decision-directed EVM, last timing and residual frequency offset, SNR after equalization per subcarrier of its sub-band, channel power per subcarrier from the pilots, and up to `stats_points` (256) equalized symbols. The symbol ring outlives a report: data of the highest modulation heard in the last 5 s wins over control REs and robust broadcasts, so the picture shows the link's own QAM, and `mcs`/`qm` name what the points are.
+Measured while receiving, local only. Per report (every `stats_interval`, 0.25 s): the frame count, the power of every FFT bin in dBFS averaged over the symbols (one sub-band at -12 dBFS RMS shows about -33 dBFS per bin; before Dec 17 the average divided by frames instead of symbols and read about 21 dB too high), and for each station heard: frames and data frames, mean pilot SINR, decision-directed EVM, last timing and residual frequency offset, SNR after equalization per subcarrier of its sub-band, channel power per subcarrier from the pilots, and up to `stats_points` (256) equalized symbols. The symbol ring outlives a report: data of the highest modulation heard in the last 5 s wins over control REs and robust broadcasts, so the picture shows the link's own QAM, and `mcs`/`qm` name what the points are.
 
 ## Code map
 
@@ -89,4 +91,4 @@ Measured while receiving, local only. Per report (every `stats_interval`, 0.25 s
 | `lib/phy_core.cc` | The station PHY (sync, alignment, TX, RX, canceller, half duplex) |
 | `lib/mesh_phy_impl.cc`, `lib/tb_decoder_impl.cc` | GNU Radio blocks around the core and the decoder |
 | `lib/air_core.cc`, `lib/air_hub.cc`, `lib/fake_air_impl.cc` | Fake Air channel, real-time hub, GNU Radio block |
-| `lib/qa_codec.cc`, `lib/qa_phy.cc` | C++ tests (codec; PHY with 3 to 5 stations, half duplex, failover, merge, rejoin) |
+| `lib/qa_codec.cc`, `lib/qa_phy.cc` | C++ tests (codec; PHY with 3 to 5 stations, half duplex, failover, merge, rejoin, sample slips). `qa_phy` can also delay a station's receive stream (`--rx-delay I:N`, like a big IIO buffer), shift it mid-run (`--rx-jump I:T:N`), switch a station on late (`--late I:T`), cut a link for a while (`--cut A:B:T0:T1`) and turn on half duplex later (`--hd-on I:T`) |
