@@ -42,3 +42,8 @@ add_custom_target(
 add_test(NAME ofdma_mesh_qa_mac_core
          COMMAND ${PYTHON_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/qa_mac_core.py)
 set_tests_properties(ofdma_mesh_qa_mac_core PROPERTIES TIMEOUT 1200)
+
+# Radio stats path: PHY stats dict -> app message -> bridge (subscribers only) -> client
+add_test(NAME ofdma_mesh_qa_mac_radio
+         COMMAND ${PYTHON_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/qa_mac_radio.py)
+set_tests_properties(ofdma_mesh_qa_mac_radio PROPERTIES TIMEOUT 120)

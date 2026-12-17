@@ -76,6 +76,34 @@ pmt::pmt_t status_to_pmt(const phy_status& s)
     return d;
 }
 
+pmt::pmt_t rx_stats_to_pmt(const phy_rx_stats& s)
+{
+    pmt::pmt_t d = pmt::make_dict();
+    d = pmt::dict_add(d, pmt::mp("frames"), num(s.frames));
+    d = pmt::dict_add(d, pmt::mp("psd_dbfs"), pmt::init_f32vector(s.psd_dbfs.size(), s.psd_dbfs.data()));
+    pmt::pmt_t links = pmt::make_vector(s.links.size(), pmt::PMT_NIL);
+    for (size_t n = 0; n < s.links.size(); n++) {
+        const rx_link_stats& l = s.links[n];
+        pmt::pmt_t e = pmt::make_dict();
+        e = pmt::dict_add(e, pmt::mp("src"), num(l.src));
+        e = pmt::dict_add(e, pmt::mp("frames"), num(l.frames));
+        e = pmt::dict_add(e, pmt::mp("data_frames"), num(l.data_frames));
+        e = pmt::dict_add(e, pmt::mp("mcs"), num(l.mcs));
+        e = pmt::dict_add(e, pmt::mp("qm"), num(l.qm));
+        e = pmt::dict_add(e, pmt::mp("sinr_db"), dbl(l.sinr_db));
+        e = pmt::dict_add(e, pmt::mp("evm_pct"), dbl(l.evm_pct));
+        e = pmt::dict_add(e, pmt::mp("evm_db"), dbl(l.evm_db));
+        e = pmt::dict_add(e, pmt::mp("tau"), dbl(l.tau));
+        e = pmt::dict_add(e, pmt::mp("cfo_res_hz"), dbl(l.cfo_res_hz));
+        e = pmt::dict_add(e, pmt::mp("sc_snr_db"), pmt::init_f32vector(l.sc_snr_db.size(), l.sc_snr_db.data()));
+        e = pmt::dict_add(e, pmt::mp("chan_db"), pmt::init_f32vector(l.chan_db.size(), l.chan_db.data()));
+        e = pmt::dict_add(e, pmt::mp("points"), pmt::init_c32vector(l.points.size(), l.points.data()));
+        pmt::vector_set(links, n, e);
+    }
+    d = pmt::dict_add(d, pmt::mp("links"), links);
+    return d;
+}
+
 mesh_phy::sptr mesh_phy::make(int station_id,
                               bool half_duplex,
                               bool allow_coordinator,
@@ -83,7 +111,8 @@ mesh_phy::sptr mesh_phy::make(int station_id,
                               int echo_delay,
                               int max_echo_delay,
                               double status_interval,
-                              double fc)
+                              double fc,
+                              double stats_interval)
 {
     return gnuradio::make_block_sptr<mesh_phy_impl>(station_id,
                                                     half_duplex,
@@ -92,7 +121,8 @@ mesh_phy::sptr mesh_phy::make(int station_id,
                                                     echo_delay,
                                                     max_echo_delay,
                                                     status_interval,
-                                                    fc);
+                                                    fc,
+                                                    stats_interval);
 }
 
 mesh_phy_impl::mesh_phy_impl(int station_id,
@@ -102,7 +132,8 @@ mesh_phy_impl::mesh_phy_impl(int station_id,
                              int echo_delay,
                              int max_echo_delay,
                              double status_interval,
-                             double fc)
+                             double fc,
+                             double stats_interval)
     : gr::sync_block("mesh_phy",
                      gr::io_signature::make(1, 1, sizeof(gr_complex)),
                      gr::io_signature::make(1, 1, sizeof(gr_complex))),
@@ -114,15 +145,17 @@ mesh_phy_impl::mesh_phy_impl(int station_id,
                       max_echo_delay,
                       fc)),
       d_station(station_id),
-      d_status_every(status_interval > 0 ? (uint64_t)(status_interval * frame::FS) : 0)
+      d_status_every(status_interval > 0 ? (uint64_t)(status_interval * frame::FS) : 0),
+      d_stats_every(stats_interval > 0 ? (uint64_t)(stats_interval * frame::FS) : 0)
 {
     message_port_register_in(pmt::mp("tx_tb"));
     message_port_register_in(pmt::mp("control"));
     set_msg_handler(pmt::mp("tx_tb"), [this](const pmt::pmt_t& m) { handle_tb(m); });
     set_msg_handler(pmt::mp("control"), [this](const pmt::pmt_t& m) { handle_control(m); });
-    for (const char* p : { "rx_job", "rx_ctrl", "tick", "tb_reject", "status", "log" })
+    for (const char* p : { "rx_job", "rx_ctrl", "tick", "tb_reject", "status", "stats", "log" })
         message_port_register_out(pmt::mp(p));
     d_next_status = d_status_every;
+    d_next_stats = d_stats_every;
 }
 
 mesh_phy_impl::~mesh_phy_impl() {}
@@ -203,6 +236,17 @@ void mesh_phy_impl::handle_control(const pmt::pmt_t& msg)
         d_status_now = true;
 }
 
+phy_rx_stats mesh_phy_impl::take_rx_stats()
+{
+    std::lock_guard<std::mutex> lk(d_mutex);
+    return d_core.take_rx_stats();
+}
+
+void mesh_phy_impl::publish_stats(const phy_rx_stats& s)
+{
+    message_port_pub(pmt::mp("stats"), rx_stats_to_pmt(s));
+}
+
 void mesh_phy_impl::publish_status(const phy_status& s)
 {
     message_port_pub(pmt::mp("status"), status_to_pmt(s));
@@ -221,6 +265,8 @@ int mesh_phy_impl::work(int noutput_items,
     std::vector<std::string> logs;
     bool want_status = false;
     phy_status st;
+    bool want_stats = false;
+    phy_rx_stats rs;
     {
         std::lock_guard<std::mutex> lk(d_mutex);
         d_core.work(in, out, noutput_items);
@@ -235,6 +281,13 @@ int mesh_phy_impl::work(int noutput_items,
             while (d_status_every && d_next_status <= d_samples)
                 d_next_status += d_status_every;
             st = d_core.status();
+        }
+        if (d_stats_every && d_samples >= d_next_stats) {
+            while (d_next_stats <= d_samples)
+                d_next_stats += d_stats_every;
+            rs = d_core.take_rx_stats();
+            // with nobody listening they are dropped (and reset all the same)
+            want_stats = !pmt::is_null(message_subscribers(pmt::mp("stats")));
         }
     }
 
@@ -289,6 +342,8 @@ int mesh_phy_impl::work(int noutput_items,
     }
     if (want_status)
         publish_status(st);
+    if (want_stats && rs.frames > 0)
+        publish_stats(rs);
     return noutput_items;
 }
 

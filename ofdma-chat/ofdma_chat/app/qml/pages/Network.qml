@@ -27,6 +27,15 @@ SheetPage {
         }
     }
 
+    SettingRow {
+        width: parent.width
+        icon: "wave"; tint: "#06b6d4"
+        text: "Radio stats"
+        sub: "Constellation, spectrum, EVM and SNR per subcarrier, live"
+        chevron: true
+        onClicked: page.sheet.push(Qt.resolvedUrl("RadioStats.qml"))
+    }
+
     SectionTitle { text: "Duplex" }
     Segmented {
         id: mode
@@ -44,6 +53,12 @@ SheetPage {
     Repeater {
         model: page.n.peers || []
         Card {
+            id: linkCard
+            MouseArea {   // a tap opens this station's radio stats
+                parent: linkCard; anchors.fill: parent; z: -1
+                cursorShape: Qt.PointingHandCursor
+                onClicked: page.sheet.push(Qt.resolvedUrl("RadioStats.qml"), { focusStation: modelData.station })
+            }
             Row {
                 width: parent.width
                 spacing: 12

@@ -323,6 +323,8 @@ class Peer:
         self.their_sinr = None  # its SINR of our sub-band
         self.tb_ok = 0
         self.tb_fail = 0
+        self.rx_bytes = 0  # bytes of good TBs from it
+        self.tx_bytes = 0  # bytes of our TBs it could decode (sent at an MCS it can take)
 
 
 class MacCore:
@@ -491,6 +493,7 @@ class MacCore:
             return
         p = self.peers[src]
         p.tb_ok += 1
+        p.rx_bytes += len(data)
         rec = p.cqi_value
         if rec is not None and mcs >= rec - self.cfg.olla_near:
             p.olla = min(self.cfg.olla_max, p.olla + self.cfg.olla_up)
@@ -689,6 +692,8 @@ class MacCore:
             out += bytes(size - used)
         self.counters["tb_sent"] += 1
         self.counters["tb_bytes"] += size
+        for d in able:
+            self.peers[d].tx_bytes += used
         self.counters["tb_used"] += used
         return mcs, mask_of(able), bytes(out)
 
@@ -1338,6 +1343,8 @@ class MacCore:
                 "their_sinr_db": p.their_sinr,
                 "tb_ok": p.tb_ok,
                 "tb_fail": p.tb_fail,
+                "rx_bytes": p.rx_bytes,
+                "tx_bytes": p.tx_bytes,
                 "queued_bytes": self.tx[p.id].queued_bytes,
                 "in_flight": self.tx[p.id].in_flight(),
             })

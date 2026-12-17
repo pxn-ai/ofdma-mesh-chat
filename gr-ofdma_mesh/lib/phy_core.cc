@@ -429,6 +429,31 @@ struct phy_core::impl {
     phy_status stat;
     bool debug = std::getenv("OFDMA_DEBUG") != nullptr;
 
+    // receive statistics for take_rx_stats() (local only, never sent on air)
+    struct link_acc {
+        int frames = 0, data_frames = 0, mcs = MCS_NONE, qm = 2;
+        double sinr_db_sum = 0;
+        double err = 0, ref = 0;
+        double sc_err[SB_WIDTH] = {}, sc_ref[SB_WIDTH] = {};
+        double chan[SB_WIDTH] = {};
+        int chan_n = 0;
+        double tau = 0, cfo_res_hz = 0;
+        // constellation ring: the newest points, kept across reports. Data frames of
+        // the highest modulation heard win (see stats_add), so the picture shows the
+        // link's own modulation even when its data is sparse.
+        std::vector<cf> pts;
+        size_t pts_next = 0;
+        int pts_qm = 0, pts_mcs = MCS_NONE;
+        bool pts_data = false;
+        int pts_age = 1 << 20; // reports since the ring's kind of frame was last heard
+    };
+    static constexpr int PTS_DATA_HOLD = 20; // 5 s at the usual 0.25 s reports
+    link_acc lacc[MAX_STATIONS];
+    std::vector<double> psd_acc;
+    int psd_frames = 0;
+    int stats_frames = 0;
+    uint32_t stats_rng = 12345;
+
     explicit impl(const phy_config& c) : cfg(c), me(c.station_id)
     {
         if (me < 0 || me >= MAX_STATIONS)
@@ -456,6 +481,7 @@ struct phy_core::impl {
         txh_ring.assign(RING, cf(0, 0));
         txf_ring.assign(TXF, cf(0, 0));
         grid.assign((size_t)N_SYM * FFT, cf(0, 0));
+        psd_acc.assign(FFT, 0.0);
         tx_buf.assign(FRAME_LEN, cf(0, 0));
         last_heard.fill(-1);
         sinr_last.fill(-99);
@@ -1126,10 +1152,165 @@ struct phy_core::impl {
         }
     }
 
+    // Nearest point of the unit-power square QAM with qm bits per symbol.
+    static cf qam_slice(cf y, int qm)
+    {
+        const int m = 1 << (qm / 2); // levels per axis
+        const float scale = std::sqrt(2.0f * (m * m - 1) / 3.0f);
+        auto axis = [&](float v) {
+            float x = v * scale;
+            float o = 2.0f * std::floor(x / 2.0f) + 1.0f;
+            o = std::max(-(float)(m - 1), std::min((float)(m - 1), o));
+            return o / scale;
+        };
+        return { axis(y.real()), axis(y.imag()) };
+    }
+
+    // Add one frame of one heard station to the receive statistics. y holds the
+    // equalized REs [re0, re0 + n) of its sub-band, modulated with qm bits.
+    void stats_add(int sb, const chan_est& e, const std::vector<cf>& y, int re0, int n, int qm,
+                   int mcs)
+    {
+        link_acc& a = lacc[sb];
+        a.frames++;
+        a.sinr_db_sum += e.sinr_db;
+        a.tau = e.tau;
+        a.cfo_res_hz = e.omega / TWO_PI * cfg.fs / SYM_LEN;
+        if (mcs != MCS_NONE) {
+            a.data_frames++;
+            a.mcs = mcs;
+        }
+        a.qm = qm;
+        for (int r = 0; r < n; r++) {
+            const cf ref = qam_slice(y[r], qm);
+            const double ev = std::norm(y[r] - ref), rp = std::norm(ref);
+            const int i = (re0 + r) % SB_WIDTH;
+            a.err += ev;
+            a.ref += rp;
+            a.sc_err[i] += ev;
+            a.sc_ref[i] += rp;
+        }
+        for (int i = 0; i < SB_WIDTH; i++) {
+            double p = 0;
+            for (int q = 0; q < N_PILOT_SYM; q++)
+                p += std::norm(e.S[q][i]);
+            a.chan[i] += p / N_PILOT_SYM;
+        }
+        a.chan_n++;
+        // constellation: a spread of this frame's REs into the ring of newest points
+        const int cap = std::max(0, cfg.stats_points);
+        if (cap == 0 || n == 0)
+            return;
+        // rank: control symbols lowest, then data by modulation order. A frame of lower
+        // rank than the ring's only goes in once the ring's own kind is PTS_DATA_HOLD
+        // reports old, so a busy station's broadcasts at a robust MCS don't wipe the
+        // picture of its unicast at 256-QAM.
+        const bool data = mcs != MCS_NONE;
+        const int rank = data ? qm : 0;
+        const int have = a.pts.empty() ? -1 : (a.pts_data ? a.pts_qm : 0);
+        if (rank < have && a.pts_age < PTS_DATA_HOLD)
+            return;
+        if (rank != have) {
+            a.pts.clear();
+            a.pts_next = 0;
+            a.pts_qm = qm;
+            a.pts_data = data;
+        }
+        a.pts_age = 0;
+        a.pts_mcs = mcs;
+        const int take = std::min(n, std::max(8, cap / 8));
+        const int stride = std::max(1, n / take);
+        stats_rng = stats_rng * 1664525u + 1013904223u; // own generator: leaves the PHY's untouched
+        const int off = (int)((stats_rng >> 8) % (uint32_t)stride);
+        for (int r = off, k = 0; r < n && k < take; r += stride, k++) {
+            if ((int)a.pts.size() < cap)
+                a.pts.push_back(y[r]);
+            else
+                a.pts[a.pts_next] = y[r];
+            a.pts_next = (a.pts_next + 1) % (size_t)cap;
+        }
+    }
+
+    phy_rx_stats take_stats()
+    {
+        phy_rx_stats out;
+        out.frames = stats_frames;
+        if (psd_frames > 0) {
+            out.psd_dbfs.resize(FFT);
+            const double norm = 1.0 / ((double)psd_frames * FFT * FFT);
+            for (int k = -FFT / 2; k < FFT / 2; k++) {
+                const double p = psd_acc[(size_t)((k + FFT) % FFT)] * norm;
+                out.psd_dbfs[(size_t)(k + FFT / 2)] = (float)(10.0 * std::log10(std::max(p, 1e-15)));
+            }
+        }
+        for (int sb = 0; sb < MAX_STATIONS; sb++) {
+            link_acc& a = lacc[sb];
+            if (sb == me || a.frames == 0)
+                continue;
+            rx_link_stats l;
+            l.src = sb;
+            l.frames = a.frames;
+            l.data_frames = a.data_frames;
+            l.mcs = a.pts.empty() ? a.mcs : a.pts_mcs; // the MCS of the points shown
+            l.qm = a.pts.empty() ? a.qm : a.pts_qm; // the modulation of the points shown
+            l.sinr_db = a.sinr_db_sum / a.frames;
+            const double evm = a.ref > 0 ? std::sqrt(a.err / a.ref) : 0;
+            l.evm_pct = 100.0 * evm;
+            l.evm_db = 20.0 * std::log10(std::max(evm, 1e-6));
+            l.tau = a.tau;
+            l.cfo_res_hz = a.cfo_res_hz;
+            l.sc_snr_db.resize(SB_WIDTH);
+            l.chan_db.resize(SB_WIDTH);
+            double cmean = 0;
+            for (int i = 0; i < SB_WIDTH; i++)
+                cmean += a.chan[i];
+            cmean = std::max(cmean / SB_WIDTH, 1e-30);
+            for (int i = 0; i < SB_WIDTH; i++) {
+                const double snr = a.sc_err[i] > 0 ? a.sc_ref[i] / a.sc_err[i] : 1e6;
+                l.sc_snr_db[i] = (float)(10.0 * std::log10(std::max(snr, 1e-6)));
+                l.chan_db[i] = (float)(10.0 * std::log10(std::max(a.chan[i] / cmean, 1e-9)));
+            }
+            // oldest to newest
+            const size_t m = a.pts.size();
+            l.points.reserve(m);
+            const size_t start = m < (size_t)std::max(1, cfg.stats_points) ? 0 : a.pts_next;
+            for (size_t k = 0; k < m; k++)
+                l.points.push_back(a.pts[(start + k) % m]);
+            out.links.push_back(std::move(l));
+        }
+        for (auto& a : lacc) {
+            link_acc fresh;
+            if (a.frames == 0) { // not heard for a whole report: start the picture over
+                a = std::move(fresh);
+                continue;
+            }
+            fresh.pts.swap(a.pts); // the ring outlives the report
+            fresh.pts_next = a.pts_next;
+            fresh.pts_qm = a.pts_qm;
+            fresh.pts_mcs = a.pts_mcs;
+            fresh.pts_data = a.pts_data;
+            fresh.pts_age = a.pts_age < (1 << 20) ? a.pts_age + 1 : a.pts_age;
+            a = std::move(fresh);
+        }
+        std::fill(psd_acc.begin(), psd_acc.end(), 0.0);
+        psd_frames = 0;
+        stats_frames = 0;
+        return out;
+    }
+
     void process_frame()
     {
         stat.frames_rx++;
         const int64_t f = rx_frame;
+        if (cfg.rx_stats) {
+            stats_frames++;
+            for (int s = 1; s < N_SYM; s++) {
+                const cf* g = &grid[(size_t)s * FFT];
+                for (int b = 0; b < FFT; b++)
+                    psd_acc[(size_t)b] += std::norm(g[b]);
+            }
+            psd_frames++;
+        }
         chan_est est[MAX_STATIONS];
         for (int sb = 0; sb < MAX_STATIONS; sb++)
             est[sb] = estimate(sb);
@@ -1198,7 +1379,14 @@ struct phy_core::impl {
             info.rx_time = std::llround(rx_start);
             out_ctrl.push_back(info);
 
-            if (cw.mcs < nr_mcs_count() && (cw.dest_mask >> me) & 1) {
+            const bool has_data = cw.mcs < nr_mcs_count();
+            if (cfg.rx_stats && !has_data)
+                stats_add(sb, est[sb], y, 0, N_CTRL_RE, 2, MCS_NONE); // y holds the control REs
+            if (cfg.rx_stats && has_data && !((cw.dest_mask >> me) & 1)) {
+                equalize(sb, est[sb], N_CTRL_RE, N_DATA_RE, y, snr);
+                stats_add(sb, est[sb], y, N_CTRL_RE, N_DATA_RE, nr_mcs(cw.mcs).qm, cw.mcs);
+            }
+            if (has_data && (cw.dest_mask >> me) & 1) {
                 const int qm = nr_mcs(cw.mcs).qm;
                 rx_tb_job job;
                 job.src = sb;
@@ -1210,6 +1398,8 @@ struct phy_core::impl {
                 job.sinr_db = est[sb].sinr_db;
                 job.rx_time = info.rx_time;
                 equalize(sb, est[sb], N_CTRL_RE, N_DATA_RE, y, snr);
+                if (cfg.rx_stats)
+                    stats_add(sb, est[sb], y, N_CTRL_RE, N_DATA_RE, qm, cw.mcs);
                 job.llr.resize((size_t)N_DATA_RE * qm);
                 nr_qam_llr(y.data(), snr.data(), N_DATA_RE, qm, job.llr.data());
                 out_jobs.push_back(std::move(job));
@@ -1826,6 +2016,7 @@ std::vector<std::string> phy_core::take_log()
     return v;
 }
 phy_status phy_core::status() const { return d->get_status(); }
+phy_rx_stats phy_core::take_rx_stats() { return d->take_stats(); }
 
 void phy_core::set_enabled(bool on)
 {

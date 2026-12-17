@@ -42,6 +42,11 @@ parameters:
     label: Carrier (Hz)
     dtype: real
     default: '2.45e9'
+-   id: stats_interval
+    label: Receive stats every (s)
+    dtype: real
+    default: '0.25'
+    hide: part
 
 inputs:
 -   label: rx
@@ -74,6 +79,9 @@ outputs:
     id: status
     optional: true
 -   domain: message
+    id: stats
+    optional: true
+-   domain: message
     id: log
     optional: true
 
@@ -82,7 +90,7 @@ asserts:
 
 templates:
     imports: from gnuradio import ofdma_mesh
-    make: ofdma_mesh.mesh_phy(${station_id}, ${half_duplex}, ${allow_coordinator}, ${listen_time}, ${echo_delay}, ${max_echo_delay}, ${status_interval}, ${fc})
+    make: ofdma_mesh.mesh_phy(${station_id}, ${half_duplex}, ${allow_coordinator}, ${listen_time}, ${echo_delay}, ${max_echo_delay}, ${status_interval}, ${fc}, ${stats_interval})
     callbacks:
     - set_half_duplex(${half_duplex})
 
@@ -110,5 +118,7 @@ documentation: |-
       tick     one per transmit frame (frame_no, data_sent, id, next_allowed, queue_len)
       tb_reject  transport blocks that were refused, with a reason
       status   periodic state (dict)
+      stats    receive statistics for the MAC and apps: constellation points, EVM,
+               SNR per subcarrier and the spectrum (local only, never sent on air)
       log      text lines
 file_format: 1

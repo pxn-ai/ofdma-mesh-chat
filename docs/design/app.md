@@ -12,14 +12,15 @@ Code: `ofdma-chat/ofdma_chat/app/` (PySide6 + QML).
 - `audio.py`: microphone and speaker with Qt Multimedia, for calls and voice notes.
 - `demo.py`: demo mode with bot stations on loopnet, so the app runs with no radio.
 - `prefs.py`: saved preferences.
+- `../radio.py`: turns the MAC's `radio` events into what the stats page draws (history, rates, block errors); `demo.py` makes up matching stats.
 
 ## Pages (qml/pages)
 
-Onboarding, ChatList, ChatView, ChatSettings, ContactInfo, GroupInfo, NewGroup, Profile, Settings, Appearance, ThemeEditor, Sounds, Network (mesh graph and link quality).
+Onboarding, ChatList, ChatView, ChatSettings, ContactInfo, GroupInfo, NewGroup, Profile, Settings, Appearance, ThemeEditor, Sounds, Network (mesh graph and link quality), RadioStats (spectrum, constellations, EVM, per-subcarrier SNR per station; see PROGRESS.md "Radio stats").
 
 ## Components (qml/components)
 
-Avatar, Badge, CallScreen, Composer, EmojiPicker, ReactionPicker, PollDialog, ImageViewer, MessageDelegate, MeshGraph, ColorPicker, Effects, menus, buttons and fields.
+Avatar, Badge, CallScreen, Composer, EmojiPicker, ReactionPicker, PollDialog, ImageViewer, MessageDelegate, MeshGraph, the radio plots (Scope, Constellation, SpectrumPlot, BandSnr, ChannelBars), ColorPicker, Effects, menus, buttons and fields.
 
 ## Themes
 
@@ -28,7 +29,8 @@ Avatar, Badge, CallScreen, Composer, EmojiPicker, ReactionPicker, PollDialog, Im
 ## Testing
 
 - `tests/test_app_smoke.py` starts the app offscreen, drives it with a script and checks pages and actions (51 s on the Mac).
-- `--script` lets tests click and type through the app.
+- `--script` lets tests click and type through the app (steps run on precise timers).
+- `tests/test_radio.py` checks the stats view; `tests/radio_screens.py` takes the stats screenshots over Fake Air.
 
 ## Game Hub hooks (Step 3)
 

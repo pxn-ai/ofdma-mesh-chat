@@ -20,6 +20,7 @@ from PySide6.QtGui import QImage, QGuiApplication, QColor, QDesktopServices
 from PySide6.QtQuick import QQuickImageProvider
 
 from ..engine import ALL, chat_kind, direct_id
+from ..radio import RadioView
 from . import util
 from .models import ChatListModel, MessageModel, ContactModel, file_url
 
@@ -73,6 +74,7 @@ class Backend(QObject):
     recordingChanged = Signal()
     recTick = Signal()
     callChanged = Signal()
+    radioChanged = Signal()
 
     def __init__(self, engine, theme, sounds, data_dir, demo=None, prefs=None, parent=None):
         super().__init__(parent)
@@ -90,6 +92,12 @@ class Backend(QObject):
         self.nearby = ContactModel(self, online_only=True)
         self.prefs = prefs
         self.history = collections.defaultdict(lambda: collections.deque(maxlen=120))
+        self.radio_view = RadioView(time.time)
+        self._radio = {}
+        self._radio_seq = 0
+        self._radio_links = None
+        self._radio_watch = 0  # Radio pages open
+        self._radio_built = 0.0
         self._unread = 0
         self._current = ""
         self._header = {}
@@ -171,6 +179,7 @@ class Backend(QObject):
             print("engine tick failed:", repr(e))
         if self._pending:
             self._flush()
+        self._radio_tick()
 
     def _flush(self):
         pend, self._pending = self._pending, []
@@ -490,6 +499,48 @@ class Backend(QObject):
             self._network = n
             self.networkChanged.emit()
             self.meChanged.emit()
+
+    # ================================================================== radio stats
+    def _radio_tick(self):
+        e = self.engine
+        fresh = False
+        if e.radio_seq != self._radio_seq and e.radio is not None:
+            self._radio_seq = e.radio_seq
+            self.radio_view.on_radio(e.radio)
+            fresh = True
+        if e.mac_links is not self._radio_links:
+            self._radio_links = e.mac_links
+            self.radio_view.on_status(e.mac_links)
+        now = time.time()
+        if self._radio_watch > 0 and (fresh or now - self._radio_built > 1.0) and now - self._radio_built > 0.2:
+            self._radio_built = now
+            self._build_radio()
+
+    def _build_radio(self):
+        e = self.engine
+        names, colors, mcs = {}, {}, {}
+        for st in range(5):
+            iid = e.iid_at.get(st)
+            c = e.store.contact(iid) if iid is not None else None
+            if c:
+                names[st] = c.get("name") or "Station %d" % st
+                colors[st] = util.color_index(iid, c.get("color"))
+        for st, l in e.links.items():
+            mcs[st] = (l.get("mcs"), l.get("mcs_out"))
+        self._radio = self.radio_view.view(e.station, names, colors, e.mac_report, mcs)
+        self.radioChanged.emit()
+
+    def _get_radio(self):
+        return self._radio
+
+    radio = Property("QVariantMap", _get_radio, notify=radioChanged)
+
+    @Slot(bool)
+    def watchRadio(self, on):
+        """The Radio page is open (on) or closed: the stats are only built for it."""
+        self._radio_watch = max(0, self._radio_watch + (1 if on else -1))
+        if on:
+            self._build_radio()
 
     # ================================================================== window and sounds
     @Slot(bool)

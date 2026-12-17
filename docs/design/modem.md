@@ -75,6 +75,10 @@ A simulated room for up to five fake E200s, sample by sample:
 | `examples/ofdma_mesh_chat_station.grc`, `apps/ofdma_station.py --mac` | One station with the MAC, for the chat app and Game Hub |
 | `apps/ofdma_sim.py` | Hub plus N stations as separate processes, scripted events, delivery report |
 
+### Receive stats (`take_rx_stats`, `mesh_phy` port `stats`)
+
+Measured while receiving, local only. Per report (every `stats_interval`, 0.25 s): the frame count, the power of every FFT bin in dBFS averaged over the frames, and for each station heard: frames and data frames, mean pilot SINR, decision-directed EVM, last timing and residual frequency offset, SNR after equalization per subcarrier of its sub-band, channel power per subcarrier from the pilots, and up to `stats_points` (256) equalized symbols. The symbol ring outlives a report: data of the highest modulation heard in the last 5 s wins over control REs and robust broadcasts, so the picture shows the link's own QAM, and `mcs`/`qm` name what the points are.
+
 ## Code map
 
 | File | What it holds |

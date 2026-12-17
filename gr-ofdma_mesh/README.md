@@ -53,9 +53,9 @@ cd gr-ofdma_mesh
 ```
 
 `build.sh` configures, builds and installs the module into the RadioConda
-environment, then runs the tests. All seven test suites should pass (codec,
+environment, then runs the tests. All eight test suites should pass (codec,
 PHY with 3 to 5 stations including half duplex, failover, merge and rejoin,
-and the MAC with random storms). Restart GNU Radio Companion afterwards; the
+the MAC with random storms, and the MAC's radio stats). Restart GNU Radio Companion afterwards; the
 blocks are in **[OFDMA Mesh]**.
 
 On macOS 26 and later the script builds with Apple's compiler and linker,

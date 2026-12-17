@@ -123,6 +123,9 @@ class ChatEngine:
         self.viewing = None  # chat the user looks at
         self.links = {}  # station -> {"sinr": dB, "mcs": n, "mcs_out": n, "up": bool} from the MAC
         self.mac_report = {}  # half_duplex, phy state, queued bytes
+        self.mac_links = []  # the MAC's last link table (counters for the Radio page)
+        self.radio = None  # the MAC's last radio stats message (Radio page)
+        self.radio_seq = 0  # counts radio messages
         self.connected = False
         self.stats = collections.Counter()
         # hybrid clock: our events are stamped after everything we have seen, so an
@@ -895,6 +898,7 @@ class ChatEngine:
                         "mcs_out": l.get("mcs_out"), "up": bool(l.get("up", True))}
                 except (TypeError, ValueError):
                     pass
+            self.mac_links = list(ev.get("links") or [])
             self.mac_report = {"half_duplex": bool(ev.get("half_duplex")),
                                "mode": ev.get("half_duplex_mode") or "auto",
                                "asking": bool(ev.get("asking_half_duplex")),
@@ -902,6 +906,9 @@ class ChatEngine:
             if links != self.links:
                 self.links = links
                 self._notify("link")
+        elif op == "radio":
+            self.radio = ev
+            self.radio_seq += 1
         elif op == "peer_up":
             iid = self.iid_at.get(ev.get("station"))
             if iid is not None:

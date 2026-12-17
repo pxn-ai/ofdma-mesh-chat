@@ -210,6 +210,8 @@ ApplicationWindow {
         else if (action === "resize") { var p = String(arg).split("x"); win.width = Number(p[0]); win.height = Number(p[1]) }
         else if (action === "toast") toast.show(String(arg))
         else if (action === "ui") chatView.ui(String(arg))
+        else if (action === "scroll") sheet.stack.currentItem.flick.contentY = Number(arg)
+        else if (action === "pushSet") { var ps = String(arg).split("|"); sheet.push(win.page(ps[0]), JSON.parse(ps[1])) }
         else if (action === "pageSet") { var kv = String(arg).split("="); sheet.stack.currentItem[kv[0]] = JSON.parse(kv[1]) }
         else if (action === "game") Games.newMatch(String(arg), Backend.current)
         else if (action === "gameAi") { var n = Number(arg); for (var s = 1; s <= n; s++) Games.setAi(s, true) }

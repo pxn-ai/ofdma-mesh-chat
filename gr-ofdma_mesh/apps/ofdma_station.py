@@ -114,7 +114,7 @@ class station_flowgraph(gr.top_block):
                 status_interval=1.0,
             )
             for a, b in (("tick", "tick"), ("rx_ctrl", "rx_ctrl"), ("status", "status"),
-                         ("tb_reject", "reject")):
+                         ("tb_reject", "reject"), ("stats", "phy_stats")):
                 self.msg_connect((self.phy, a), (self.mac, b))
             self.msg_connect((self.dec, "pdu"), (self.mac, "pdu"))
             self.msg_connect((self.dec, "fail"), (self.mac, "fail"))

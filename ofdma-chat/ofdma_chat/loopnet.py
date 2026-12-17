@@ -57,6 +57,7 @@ class LoopNet:
         self.default_loss = loss
         self.n_max = n_max
         self.ports = {}  # station -> LoopTransport
+        self.bytes = collections.Counter()  # (src, dst) -> bytes delivered (for the status report)
         self.radio = {}  # station -> bool (antenna on)
         self.mac_on = {}  # station -> bool (MAC running)
         self.epoch = {}
@@ -187,6 +188,7 @@ class LoopNet:
             if self.rng.random() < self._lossp(src, d):
                 return
         self.ports[d].q.append({"op": "rx", "src": src, "port": port, "reliable": reliable, "data": data})
+        self.bytes[(src, d)] += len(data) + 8
         if reliable:
             st = self.ports[src]
             st.q.append({"op": "acked", "ref": ref, "id": ref, "dest": d})
@@ -227,7 +229,9 @@ class LoopNet:
             sinr = round(26.0 - 40.0 * p + 1.5 * self.rng.random(), 2)
             mcs = max(0, min(27, int((sinr + 4) * 0.95)))
             links.append({"station": s, "up": bool(self.peer_view.get((station, s))), "sinr_db": sinr,
-                          "mcs_in": mcs, "mcs_out": mcs, "their_sinr_db": sinr})
+                          "mcs_in": mcs, "mcs_out": mcs, "their_sinr_db": sinr,
+                          "rx_bytes": self.bytes[(s, station)], "tx_bytes": self.bytes[(station, s)],
+                          "tb_ok": self.bytes[(s, station)] // 400, "tb_fail": 0})
         self.ports[station].q.append({
             "op": "status", "station": station, "epoch": self.epoch[station], "half_duplex": False,
             "half_duplex_mode": "auto", "asking_half_duplex": False,

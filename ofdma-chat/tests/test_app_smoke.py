@@ -27,7 +27,7 @@ except ImportError:
     HAVE_QT = False
 
 THEMES = ["Daylight", "Aurora", "Sunset", "Ocean", "Terminal", "Rose", "Mono", "Midnight"]
-PAGES = ["Appearance", "ThemeEditor", "Sounds", "ChatSettings", "Network", "Profile"]
+PAGES = ["Appearance", "ThemeEditor", "Sounds", "ChatSettings", "Network", "RadioStats", "Profile"]
 EFFECTS = ["confetti", "hearts", "fire", "stars", "fireworks", "rocket"]
 
 # lines that are noise from the platform, not from our code

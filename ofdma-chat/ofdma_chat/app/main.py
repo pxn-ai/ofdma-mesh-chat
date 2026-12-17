@@ -118,7 +118,7 @@ def main(argv=None):
     else:
         from ..mac_client import MacClient
         port = args.port or 56100 + args.station
-        transport = MacClient(host=args.host, port=port, ports=[1, 2, 3, 4, 5], name="chat")
+        transport = MacClient(host=args.host, port=port, ports=[1, 2, 3, 4, 5], name="chat", radio=True)
 
     store = Store(os.path.join(data, "chat.db"))
     log_path = os.path.join(data, "chat.log")
@@ -205,7 +205,13 @@ def main(argv=None):
                 exec(arg, {"backend": backend, "engine": engine, "demo": demo, "app": app, "win": win, "games": games})
             else:
                 QMetaObject.invokeMethod(win, "automate", Q_ARG("QVariant", action), Q_ARG("QVariant", arg))
-        QTimer.singleShot(int(float(t) * 1000), run)
+        # precise: a coarse timer may fire a step a minute in up to 3 s off, which
+        # bunches steps that are meant to be apart
+        timer = QTimer(app)
+        timer.setSingleShot(True)
+        timer.setTimerType(Qt.TimerType.PreciseTimer)
+        timer.timeout.connect(run)
+        timer.start(int(float(t) * 1000))
 
     rc = app.exec()
     # tear the window down before the objects it binds to

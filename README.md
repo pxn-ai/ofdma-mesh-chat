@@ -81,7 +81,7 @@ ANTSDR E200 software-defined radios (AD9361 transceiver):
 | **Chats** | Everyone nearby, direct chats and groups; replies, edits, delete for everyone, reactions, @mentions, pins, polls |
 | **Media** | Pictures, files, stickers and voice notes (Ogg Opus, about 13 kbit/s) |
 | **Calls** | One-to-one voice calls with a jitter buffer; 86 ms mouth to ear on a clean link |
-| **Presence** | Read receipts, typing, who is in range, live link quality (SINR and modulation) |
+| **Presence** | Read receipts, typing, who is in range, live link quality (SINR and modulation), and a radio stats page with spectrum, constellations and EVM |
 | **Sync** | Every station keeps a replicated log; a station that comes back catches up by itself |
 | **Look** | 8 themes and a theme editor, wallpapers, sounds, text size, three animation levels |
 | **Keys** | Ctrl/Cmd+F search, Ctrl/Cmd+Shift+F search all, Ctrl/Cmd+N new group, Ctrl/Cmd+, settings |
@@ -146,6 +146,10 @@ More detail: [`docs/design/modem.md`](docs/design/modem.md) and [`docs/design/ma
   <tr>
     <td><img src="docs/screens/20-3d-network.png" alt="Network panel"><br><sub><b>Network</b>: the live mesh, SINR per link, full or half duplex</sub></td>
     <td><img src="docs/screens/18-3d-settings.png" alt="Settings"><br><sub><b>Settings</b>: panels swing open like a door</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screens/22-radio-stats.png" alt="Radio stats"><br><sub><b>Radio stats</b>: received spectrum and SNR per subcarrier across the band</sub></td>
+    <td><img src="docs/screens/23-radio-stations.png" alt="Constellations"><br><sub><b>Per station</b>: constellation, EVM, SINR, MCS, offsets and SINR history</sub></td>
   </tr>
 </table>
 

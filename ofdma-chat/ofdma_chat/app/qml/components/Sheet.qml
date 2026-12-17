@@ -6,7 +6,8 @@ Item {
     id: root
     anchors.fill: parent
     property bool opened: false
-    property real panelWidth: Math.min(width, Style.px(current === "GameHub" ? 620 : 440))
+    property real panelWidth: Math.min(width, Style.px(current === "GameHub" || (stack.currentItem && stack.currentItem.wideSheet === true) ? 620 : 440))
+    Behavior on panelWidth { NumberAnimation { duration: Style.dur(220); easing.type: Easing.OutCubic } }
     property alias stack: stack
     property string current: ""   // name of the first page shown (for the nav rail)
     visible: opened || panel.x < width - 1

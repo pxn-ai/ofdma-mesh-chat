@@ -45,6 +45,8 @@ struct OFDMA_MESH_API phy_config {
     int max_tx_queue = 4;        //!< transport blocks held for transmission
     double cal_tx_db = -30.0;    //!< sub-band power while the loop delay is unknown
     bool image_cancel = true;    //!< remove the IQ-imbalance image of our own echo
+    bool rx_stats = true;        //!< gather receive statistics for take_rx_stats()
+    int stats_points = 256;      //!< constellation points kept per heard station
 };
 
 //! A transport block handed down by the MAC.
@@ -120,6 +122,34 @@ struct OFDMA_MESH_API phy_status {
     uint64_t samples = 0;
 };
 
+//! Receive quality of one heard station's sub-band since the last take_rx_stats().
+//! Local measurements only: nothing here is sent over the air.
+struct OFDMA_MESH_API rx_link_stats {
+    int src = 0;
+    int frames = 0;         //!< frames with a valid control word from src
+    int data_frames = 0;    //!< of those, frames that carried a data TB
+    int mcs = 31;           //!< MCS of the frames the points come from (31 = control REs)
+    int qm = 2;             //!< bits per symbol of the points (2 = QPSK control REs)
+    double sinr_db = -99;   //!< pilot SINR, mean of the frames in dB
+    double evm_pct = 0;     //!< RMS error vector magnitude of the points' REs, % (decision directed)
+    double evm_db = 0;      //!< the same in dB
+    double tau = 0;         //!< last timing offset (samples)
+    double cfo_res_hz = 0;  //!< last residual frequency offset (Hz)
+    std::vector<float> sc_snr_db; //!< per subcarrier (SB_WIDTH), SNR after equalization
+    std::vector<float> chan_db;   //!< per subcarrier, channel power from pilots, dB relative to their mean
+    //! newest equalized symbols, unit average power. The ring outlives a report:
+    //! data frames of the highest modulation heard in the last 5 s win over
+    //! robust broadcasts and control REs, so the picture shows the link's own QAM.
+    std::vector<std::complex<float>> points;
+};
+
+//! Receive statistics of a station since the last take_rx_stats().
+struct OFDMA_MESH_API phy_rx_stats {
+    int frames = 0;              //!< frames received (synced or coordinator)
+    std::vector<float> psd_dbfs; //!< power per FFT bin, k = -64..63, dBFS, averaged over the frames
+    std::vector<rx_link_stats> links; //!< one per station heard, own sub-band excluded
+};
+
 class OFDMA_MESH_API phy_core
 {
 public:
@@ -139,6 +169,8 @@ public:
     std::vector<tx_tick> take_ticks();
     std::vector<std::string> take_log();
     phy_status status() const;
+    //! Receive statistics gathered since the last call (then reset).
+    phy_rx_stats take_rx_stats();
 
     //! Radio power: when off the station is deaf and silent and forgets its sync.
     void set_enabled(bool on);

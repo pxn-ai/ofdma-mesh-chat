@@ -12,6 +12,7 @@
  *     --rejoin (the last station's antenna is off from 11 s to 12.5 s: it rejoins a
  *               network whose frame counter has wrapped past 1024)
  *     --ppm X (max clock error)  --taps L  --self dB  --verbose  --quiet
+ *     --stats-json FILE (write station 0's receive statistics of the measurement window)
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -57,6 +58,7 @@ struct options {
     bool no_wl = false;    // switch the own-echo image canceller off
     double agc_dbfs = 999; // override the AGC target
     int adc_bits = 0;      // override the converters' resolution
+    std::string stats_json; // write station 0's receive statistics here
 };
 
 // SINR thresholds (dB) for 10% BLER in AWGN with 996 data REs, from qa_codec --bler 400
@@ -142,6 +144,8 @@ int main(int argc, char** argv)
             o.agc_dbfs = std::atof(next());
         else if (s == "--bits")
             o.adc_bits = std::atoi(next());
+        else if (s == "--stats-json")
+            o.stats_json = next();
     }
     if (o.failover && o.seconds < 9)
         o.seconds = 9;
@@ -240,9 +244,16 @@ int main(int argc, char** argv)
     uint64_t next_id = 1;
     int false_pass = 0;
     int decode_jobs = 0;
+    bool stats_reset = false;
 
     while (air.air_time() < total) {
         const int64_t now = air.air_time();
+        if (!stats_reset && now >= meas0) {
+            // receive statistics cover the measurement window only
+            stats_reset = true;
+            for (int i = 0; i < N; i++)
+                phy[i]->take_rx_stats();
+        }
         if (o.failover && !off_done && now > (int64_t)(4.0 * 1.92e6)) {
             off_done = true;
             air.set_enabled(0, false);
@@ -418,8 +429,83 @@ int main(int argc, char** argv)
     const double ratio = total_sent ? (double)total_ok / total_sent : 0.0;
     std::printf("overall %d/%d = %.4f, false CRC passes %d\n", total_ok, total_sent, ratio, false_pass);
 
+    // receive statistics (constellation, EVM, per-subcarrier SNR, spectrum)
+    bool stats_ok = true;
+    std::printf("receive statistics in the measurement window (dst <- src):\n");
+    for (int i = 0; i < N; i++) {
+        const phy_rx_stats st = phy[i]->take_rx_stats();
+        if (st.frames <= 0 || st.psd_dbfs.size() != (size_t)frame::FFT) {
+            std::printf("  station %d: no statistics\n", i);
+            stats_ok = false;
+            continue;
+        }
+        // own sub-band (the loud echo) must stand above the DC bin and the band edges
+        const int k_mid = frame::subband_k(i, frame::SB_WIDTH / 2);
+        const double own = st.psd_dbfs[(size_t)(k_mid + frame::FFT / 2)];
+        const double edge = st.psd_dbfs[(size_t)(60 + frame::FFT / 2)];
+        if (!(own > edge + 15.0)) {
+            std::printf("  station %d: spectrum looks wrong (own %.1f, edge %.1f dBFS)\n", i, own, edge);
+            stats_ok = false;
+        }
+        for (const auto& l : st.links) {
+            double sc_min = 99, sc_max = -99;
+            for (float v : l.sc_snr_db) {
+                sc_min = std::min(sc_min, (double)v);
+                sc_max = std::max(sc_max, (double)v);
+            }
+            std::printf("  %d <- %d: frames %d (data %d) mcs %2d qm %d SINR %5.1f dB EVM %5.1f%% "
+                        "(%6.1f dB) SNR per subcarrier %.1f..%.1f dB, %zu points\n",
+                        i, l.src, l.frames, l.data_frames, l.mcs, l.qm, l.sinr_db, l.evm_pct,
+                        l.evm_db, sc_min, sc_max, l.points.size());
+            if (l.frames < 10 || l.points.size() < 64 || l.sc_snr_db.size() != (size_t)frame::SB_WIDTH)
+                stats_ok = false;
+            double pw = 0;
+            for (const auto& p : l.points)
+                pw += std::norm(p);
+            pw /= std::max<size_t>(1, l.points.size());
+            // noise adds power at low SINR, so only judge the scale on good links
+            if (l.sinr_db > 10 && (pw < 0.7 || pw > 1.4)) {
+                std::printf("    points not at unit power (%.2f)\n", pw);
+                stats_ok = false;
+            }
+            // decision-directed EVM tracks the pilot SINR where decisions are mostly right
+            if (l.sinr_db > 8 && l.sinr_db < 22 && std::fabs(-l.evm_db - l.sinr_db) > 6.0) {
+                std::printf("    EVM and SINR disagree\n");
+                stats_ok = false;
+            }
+        }
+        if (i == 0 && !o.stats_json.empty()) {
+            FILE* fp = std::fopen(o.stats_json.c_str(), "w");
+            if (fp) {
+                std::fprintf(fp, "{\"frames\": %d, \"psd_dbfs\": [", st.frames);
+                for (size_t k = 0; k < st.psd_dbfs.size(); k++)
+                    std::fprintf(fp, "%s%.2f", k ? ", " : "", st.psd_dbfs[k]);
+                std::fprintf(fp, "], \"links\": [");
+                for (size_t n = 0; n < st.links.size(); n++) {
+                    const auto& l = st.links[n];
+                    std::fprintf(fp, "%s{\"src\": %d, \"frames\": %d, \"mcs\": %d, \"qm\": %d, "
+                                     "\"sinr_db\": %.2f, \"evm_pct\": %.2f, \"sc_snr_db\": [",
+                                 n ? ", " : "", l.src, l.frames, l.mcs, l.qm, l.sinr_db, l.evm_pct);
+                    for (size_t k = 0; k < l.sc_snr_db.size(); k++)
+                        std::fprintf(fp, "%s%.2f", k ? ", " : "", l.sc_snr_db[k]);
+                    std::fprintf(fp, "], \"chan_db\": [");
+                    for (size_t k = 0; k < l.chan_db.size(); k++)
+                        std::fprintf(fp, "%s%.2f", k ? ", " : "", l.chan_db[k]);
+                    std::fprintf(fp, "], \"points\": [");
+                    for (size_t k = 0; k < l.points.size(); k++)
+                        std::fprintf(fp, "%s[%.4f, %.4f]", k ? ", " : "", l.points[k].real(),
+                                     l.points[k].imag());
+                    std::fprintf(fp, "]}");
+                }
+                std::fprintf(fp, "]}\n");
+                std::fclose(fp);
+            }
+        }
+    }
+    std::printf("receive statistics %s\n", stats_ok ? "look right" : "look WRONG");
+
     if (o.quick) {
-        bool pass = ratio > 0.97 && false_pass == 0 && total_sent > 100;
+        bool pass = ratio > 0.97 && false_pass == 0 && total_sent > 100 && stats_ok;
         // after a failover station 1 keeps the network; station 0 rejoins it
         const int expect_coord = o.failover ? 1 : 0;
         for (int i = 0; i < N; i++) {

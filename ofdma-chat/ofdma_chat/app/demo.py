@@ -301,6 +301,8 @@ class Demo:
             self.bots.append(Bot(self, e, p, random.Random(self.rng.randrange(1 << 30))))
             self.bots[-1].enable_calls(p.get("pitch", 150.0))
         self._seeded = False
+        self._next_radio = 0.0
+        self._radio_rng = random.Random(self.rng.randrange(1 << 30))
 
     def attach_me(self, engine):
         self.me = engine
@@ -328,12 +330,23 @@ class Demo:
     def tick(self):
         now = time.time()
         self.net.pump()
+        if now >= self._next_radio and self.me is not None and self.me.connected:
+            self._next_radio = now + 0.25
+            self._radio(now)
         for b in self.bots:
             b.e.tick()
             b.tick(now)
         if not self._seeded and self.me is not None and self.me.connected:
             self._seeded = True
             self._seed()
+
+    def _radio(self, now):
+        """Radio stats like a station's MAC sends them, made up from the links' SINR
+        (the demo has no radio)."""
+        from ..radio import synth_stats
+        sinrs = {st: l.get("sinr") for st, l in self.me.links.items() if l.get("up")}
+        if sinrs:
+            self.transport.q.append(synth_stats(0, sinrs, self._radio_rng, now))
 
     def _seed(self):
         """First run: a group with everyone and a few messages, so the demo is not empty."""

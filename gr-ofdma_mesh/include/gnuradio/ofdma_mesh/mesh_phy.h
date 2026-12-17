@@ -33,6 +33,10 @@ namespace ofdma_mesh {
  *  - tick (out): dict for every frame this station transmits.
  *  - tb_reject (out): the tx_tb message back, with meta "reason", when it cannot be queued.
  *  - status (out): dict, every status_interval seconds of received samples.
+ *  - stats (out): dict of receive statistics, every stats_interval seconds: frames,
+ *    psd_dbfs (f32vector, 128 bins), links (list of dicts: src, frames, data_frames,
+ *    mcs, qm, sinr_db, evm_pct, evm_db, tau, cfo_res_hz, sc_snr_db, chan_db
+ *    (f32vectors) and points (c32vector)). Local only: nothing of it goes on air.
  *  - log (out): string events (sync, coordinator changes, loop delay).
  */
 class OFDMA_MESH_API mesh_phy : virtual public gr::sync_block
@@ -50,6 +54,8 @@ public:
      * \param max_echo_delay loop delay search range in samples
      * \param status_interval seconds between status messages (0 = never)
      * \param fc carrier frequency in Hz (turns frequency offset into clock offset)
+     * \param stats_interval seconds between receive statistics on the stats port
+     *        (constellation, EVM, per-subcarrier SNR, spectrum; 0 = never)
      */
     static sptr make(int station_id,
                      bool half_duplex = false,
@@ -58,9 +64,12 @@ public:
                      int echo_delay = -1,
                      int max_echo_delay = 196608,
                      double status_interval = 0.5,
-                     double fc = 2.45e9);
+                     double fc = 2.45e9,
+                     double stats_interval = 0.25);
 
     virtual phy_status status() const = 0;
+    //! Receive statistics since the last call (or since the last stats message).
+    virtual phy_rx_stats take_rx_stats() = 0;
     virtual void set_enabled(bool on) = 0;
     virtual void set_half_duplex(bool hd) = 0;
 };

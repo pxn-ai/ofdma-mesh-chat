@@ -62,7 +62,7 @@ A ROUTER socket on `tcp://127.0.0.1:56100 + station`. Each message is two frames
 
 | From the app | Meaning |
 |---|---|
-| `{"op":"hello","ports":[1,2],"name":"chat"}` | Register for MAC ports (repeat every 2 s; apps silent for 10 s are forgotten) |
+| `{"op":"hello","ports":[1,2],"name":"chat","radio":true}` | Register for MAC ports (repeat every 2 s; apps silent for 10 s are forgotten); `radio` asks for radio stats |
 | `{"op":"send","dest":3 or [1,2] or "all","port":1,"reliable":true,"lifetime":0.5,"ref":...}` + payload | Queue an SDU |
 | `{"op":"status"}`, `{"op":"half_duplex","mode":"auto"/"on"/"off"}`, `{"op":"bye"}` | Status, duplex mode, leave |
 
@@ -73,10 +73,13 @@ A ROUTER socket on `tcp://127.0.0.1:56100 + station`. Each message is two frames
 | `rx` + payload | Received SDU (src, port, reliable) |
 | `acked`, `failed`, `done`, `sent` | Per-destination and overall outcome of an SDU |
 | `peer_up`, `peer_down`, `peer_restart` | Peers come and go |
-| `duplex`, `status` | Duplex mode changes, periodic link status |
+| `duplex`, `status` | Duplex mode changes, periodic link status (now with rx and tx bytes per peer) |
+| `radio` + payload | Receive stats from the PHY's `stats` port, 4 times a second, only to apps that asked: spectrum, per-station SINR, EVM, offsets, per-subcarrier SNR and channel; the payload is every station's constellation as int8 I/Q (1.0 = 64) |
 
 `mac_client.py` is a ready client. App ports in use: 1 chat (reliable), 2 live state such as presence and typing (unreliable), 3 file chunks, 4 voice. Step 3 adds port 5 for games.
 
 ## Tests
+
+`qa_mac_radio.py`: packing of the radio event and that only apps that ask receive it.
 
 `qa_mac_core.py`: 26 tests, plus random "storm" runs (outages, restarts, SINR swings) that check nothing is lost, duplicated or corrupted. The last runs were 300 storm seeds on 6 Dec and 100 more on 12 Dec, all clean. Each bug fixed came with a test that fails on the old code.

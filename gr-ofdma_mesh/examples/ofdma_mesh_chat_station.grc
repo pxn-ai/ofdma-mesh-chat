@@ -150,7 +150,7 @@ blocks:
   id: ofdma_mesh_mesh_phy
   parameters: {affinity: '', alias: '', allow_coordinator: 'True', comment: 'Status every 0.1 s: the MAC
       runs its timers on it', echo_delay: '-1', fc: fc, half_duplex: 'False', listen_time: '1.0', max_echo_delay: '196608',
-    maxoutbuf: '0', minoutbuf: '0', station_id: station_id, status_interval: '0.1'}
+    maxoutbuf: '0', minoutbuf: '0', station_id: station_id, stats_interval: '0.25', status_interval: '0.1'}
   states:
     bus_sink: false
     bus_source: false
@@ -229,6 +229,7 @@ connections:
 - [ofdma_mesh_mesh_phy_0, rx_ctrl, ofdma_mesh_mac_0, rx_ctrl]
 - [ofdma_mesh_mesh_phy_0, status, ofdma_mesh_mac_0, status]
 - [ofdma_mesh_mesh_phy_0, tb_reject, ofdma_mesh_mac_0, reject]
+- [ofdma_mesh_mesh_phy_0, stats, ofdma_mesh_mac_0, phy_stats]
 - [ofdma_mesh_tb_decoder_0, pdu, ofdma_mesh_mac_0, pdu]
 - [ofdma_mesh_tb_decoder_0, fail, ofdma_mesh_mac_0, fail]
 - [ofdma_mesh_mac_0, tx_tb, ofdma_mesh_mesh_phy_0, tx_tb]

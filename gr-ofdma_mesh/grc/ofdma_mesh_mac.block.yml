@@ -56,6 +56,9 @@ inputs:
 -   domain: message
     id: app_in
     optional: true
+-   domain: message
+    id: phy_stats
+    optional: true
 
 outputs:
 -   domain: message
@@ -96,6 +99,9 @@ documentation: |-
       PHY tick -> tick, PHY rx_ctrl -> rx_ctrl, PHY status -> status,
       PHY tb_reject -> reject, decoder pdu -> pdu, decoder fail -> fail,
       tx_tb -> PHY tx_tb, phy_ctrl -> PHY control.
+    Optional: PHY stats -> phy_stats passes the receiver's radio stats
+    (constellation, EVM, per-subcarrier SNR, band spectrum) to the local apps
+    that ask for them (the chat app's Radio page). They never go over the air.
     Set the PHY's status interval to 0.1 s: the MAC runs its timers on it.
 
     Apps (chat, Game Hub) connect over ZeroMQ to tcp://<host>:<app port>

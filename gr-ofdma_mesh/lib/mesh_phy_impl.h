@@ -18,6 +18,8 @@ private:
     phy_core d_core;
     const int d_station;
     const uint64_t d_status_every; // samples, 0 = never
+    const uint64_t d_stats_every;  // samples, 0 = never
+    uint64_t d_next_stats = 0;
     uint64_t d_samples = 0;
     uint64_t d_next_status = 0;
     bool d_status_now = false;
@@ -26,6 +28,7 @@ private:
     void handle_control(const pmt::pmt_t& msg);
     void reject(const pmt::pmt_t& msg, const char* reason);
     void publish_status(const phy_status& s);
+    void publish_stats(const phy_rx_stats& s);
 
 public:
     mesh_phy_impl(int station_id,
@@ -35,10 +38,12 @@ public:
                   int echo_delay,
                   int max_echo_delay,
                   double status_interval,
-                  double fc);
+                  double fc,
+                  double stats_interval);
     ~mesh_phy_impl() override;
 
     phy_status status() const override;
+    phy_rx_stats take_rx_stats() override;
     void set_enabled(bool on) override;
     void set_half_duplex(bool hd) override;
 
@@ -49,6 +54,8 @@ public:
 
 //! phy_status as a PMT dict (shared with the Python side through the status port).
 pmt::pmt_t status_to_pmt(const phy_status& s);
+//! phy_rx_stats as a PMT dict (the stats port).
+pmt::pmt_t rx_stats_to_pmt(const phy_rx_stats& s);
 
 } // namespace ofdma_mesh
 } // namespace gr

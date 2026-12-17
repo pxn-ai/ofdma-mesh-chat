@@ -6,6 +6,7 @@
 Connect it between the Mesh PHY and the TB Decoder:
 
     PHY tick, rx_ctrl, status, tb_reject -> MAC tick, rx_ctrl, status, reject
+    PHY stats                            -> MAC phy_stats (optional: radio stats for apps)
     decoder pdu, fail                    -> MAC pdu, fail
     MAC tx_tb                            -> PHY tx_tb
     MAC phy_ctrl                         -> PHY control
@@ -23,6 +24,7 @@ Apps reach the MAC in two ways:
 import collections
 import functools
 import json
+import math
 import threading
 import time
 import traceback
@@ -35,6 +37,7 @@ from .mac_core import MAX_STATIONS, MacConfig, MacCore, QueueFull
 FS = 1.92e6  # the PHY's sample clock
 DEFAULT_APP_PORT = 56100  # + station id
 PROTOCOL = 1
+RADIO_SCALE = 64.0  # constellation points go to apps as int8 I/Q pairs, 64 = 1.0
 
 K = {k: pmt.intern(k) for k in (
     "src", "mcs", "dest", "id", "sinr_db", "rx_time", "data_sent", "queue_len", "coord",
@@ -132,7 +135,8 @@ class mac(gr.basic_block):
         if app_port > 0:
             self.bridge = AppBridge(self, app_host, app_port)
 
-        for p in ("tick", "pdu", "fail", "rx_ctrl", "status", "reject", "app_in"):
+        self._radio = None  # last radio stats (as sent to apps), for report()
+        for p in ("tick", "pdu", "fail", "rx_ctrl", "status", "reject", "app_in", "phy_stats"):
             self.message_port_register_in(pmt.intern(p))
         self.set_msg_handler(pmt.intern("tick"), self._on_tick)
         self.set_msg_handler(pmt.intern("pdu"), self._on_pdu)
@@ -141,6 +145,7 @@ class mac(gr.basic_block):
         self.set_msg_handler(pmt.intern("status"), self._on_status)
         self.set_msg_handler(pmt.intern("reject"), self._on_reject)
         self.set_msg_handler(pmt.intern("app_in"), self._on_app_in)
+        self.set_msg_handler(pmt.intern("phy_stats"), self._on_phy_stats)
         for p in ("tx_tb", "phy_ctrl", "app_out", "events", "log", "mac_status"):
             self.message_port_register_out(pmt.intern(p))
 
@@ -287,6 +292,22 @@ class mac(gr.basic_block):
             if self.bridge is not None:
                 self.bridge.post(dict(rep, op="status"))
 
+    @_guarded
+    def _on_phy_stats(self, msg):
+        """Radio stats of the PHY's receiver (constellation, EVM, per-subcarrier SNR,
+        band spectrum): passed to the local apps that asked for them. They never go
+        over the air."""
+        try:
+            st = pmt.to_python(msg)
+        except Exception:
+            return
+        if not isinstance(st, dict):
+            return
+        header, payload = radio_message(st, self.station_id, self.now)
+        self._radio = header
+        if self.bridge is not None:
+            self.bridge.post(header, payload)
+
     # ------------------------------------------------------------------ apps
     @_guarded
     def _on_app_in(self, msg):
@@ -371,11 +392,66 @@ def _pmt_safe(x):
     return x
 
 
+def _num(x, nd=2):
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    if math.isnan(v) or math.isinf(v):
+        return None
+    return round(v, nd)
+
+
+def radio_message(st, station, now=0.0):
+    """The PHY's stats dict (see mesh_phy's stats port) as an app message:
+    (JSON header, payload). The payload holds every link's constellation points as
+    int8 I/Q pairs (value times RADIO_SCALE, so 1.0 is 64), in the order of header["links"]; each link
+    says how many points it has."""
+    links = []
+    blob = bytearray()
+    for lk in st.get("links") or ():
+        if not isinstance(lk, dict):
+            continue
+        pts = lk.get("points")
+        pts = [] if pts is None else list(pts)
+        for z in pts:
+            for v in (z.real, z.imag):
+                q = int(round(v * RADIO_SCALE))
+                blob.append((max(-127, min(127, q))) & 0xFF)
+        links.append({
+            "src": int(lk.get("src", -1)),
+            "frames": int(lk.get("frames", 0)),
+            "data_frames": int(lk.get("data_frames", 0)),
+            "mcs": int(lk.get("mcs", 31)),
+            "qm": int(lk.get("qm", 2)),
+            "sinr_db": _num(lk.get("sinr_db")),
+            "evm_pct": _num(lk.get("evm_pct")),
+            "evm_db": _num(lk.get("evm_db")),
+            "tau": _num(lk.get("tau"), 1),
+            "cfo_res_hz": _num(lk.get("cfo_res_hz"), 1),
+            "sc_snr_db": [_num(v, 1) for v in (lk.get("sc_snr_db") if lk.get("sc_snr_db") is not None else ())],
+            "chan_db": [_num(v, 1) for v in (lk.get("chan_db") if lk.get("chan_db") is not None else ())],
+            "n_points": len(pts),
+        })
+    psd = st.get("psd_dbfs")
+    header = {
+        "op": "radio",
+        "station": int(station),
+        "time": round(float(now), 3),
+        "frames": int(st.get("frames", 0)),
+        "psd_dbfs": [_num(v, 1) for v in (psd if psd is not None else ())],
+        "links": links,
+        "scale": RADIO_SCALE,
+    }
+    return header, bytes(blob)
+
+
 class AppBridge:
     """ZeroMQ ROUTER socket that connects apps (chat, games) to the MAC.
 
     Frames: [identity] JSON header, payload. Requests from an app:
         {"op": "hello", "ports": [1, 2] or null (all), "name": "chat"}   also every 2 s
+            add "radio": true to get the radio stats ("radio" below)
         {"op": "send", "dest": 3 | [1, 2] | "all", "port": 1, "reliable": true,
          "lifetime": 0.5, "ref": "anything"}  + payload
         {"op": "status"}            {"op": "half_duplex", "mode": "auto"|"on"|"off"}
@@ -398,6 +474,12 @@ class AppBridge:
         {"op": "peer_up"/"peer_down"/"peer_restart", "station": 3}
         {"op": "duplex", "mode": "half"|"full"}
         {"op": "status", ...} every status interval
+        {"op": "radio", "station": 2, "frames": 25, "psd_dbfs": [128 bins, -64..63],
+         "links": [{"src": 1, "sinr_db", "evm_pct", "evm_db", "mcs", "qm", "sc_snr_db": [12],
+                    "chan_db": [12], "cfo_res_hz", "tau", "n_points", ...}], "scale": 64}
+            + int8 I/Q constellation points of every link, in order; every stats
+            interval of the PHY (0.25 s), only to apps that said "radio": true.
+            Local only: nothing of it goes over the air.
     An app that sends nothing for 10 s is forgotten.
     """
 
@@ -414,6 +496,7 @@ class AppBridge:
         self.sock.setsockopt(zmq.SNDHWM, 100000)
         self.sock.bind(self.addr)
         self.clients = {}  # identity -> set of ports (None = all)
+        self.radio = set()  # identities that want the radio stats
         self.seen = {}  # identity -> last time it sent anything
         self.client_timeout = 10.0  # apps send hello every 2 s
         # SDU id -> [identity, ref, destinations not finished yet, any failed]
@@ -482,6 +565,7 @@ class AppBridge:
                 # gone without saying bye; its SDUs keep going, their events are dropped
                 self.seen.pop(ident, None)
                 self.clients.pop(ident, None)
+                self.radio.discard(ident)
                 for sid in [k for k, v in self.owner.items() if v[0] == ident]:
                     del self.owner[sid]
 
@@ -503,6 +587,10 @@ class AppBridge:
             ports = hdr.get("ports")
             new = ident not in self.clients
             self.clients[ident] = None if ports is None else set(int(p) for p in ports)
+            if hdr.get("radio"):
+                self.radio.add(ident)
+            else:
+                self.radio.discard(ident)
             self._reply(ident, {"op": "hello", "station": self.mac.station_id,
                                 "epoch": self.mac.core.epoch, "protocol": PROTOCOL})
             if new:
@@ -534,6 +622,7 @@ class AppBridge:
         elif op == "bye":
             self.clients.pop(ident, None)
             self.seen.pop(ident, None)
+            self.radio.discard(ident)
         else:
             self._reply(ident, {"op": "error", "error": "unknown op %r" % op})
 
@@ -557,8 +646,13 @@ class AppBridge:
                     self.owner.pop(sdu, None)
                 self._reply(ident, dict(header, ref=ref), payload)
                 continue
+            radio = header.get("op") == "radio"
+            if radio and not self.radio:
+                continue
             data = json.dumps(_plain(header)).encode()
             for ident, ports in list(self.clients.items()):
+                if radio and ident not in self.radio:
+                    continue
                 if port is not None and ports is not None and port not in ports:
                     continue
                 try:

@@ -1,6 +1,6 @@
 # OFDMA mesh chat: progress
 
-Last updated 14 Dec 2026.
+Last updated 17 Dec 2026.
 
 ## Where things stand
 
@@ -82,6 +82,23 @@ Last updated 14 Dec 2026.
 - Tests in a fresh copy after the change: wire, engine, calls, game bindings and game protocol all pass; app smoke test passes offscreen (95 s), no QML warnings. Narrow window checked.
 - Screenshots: `screens/3d-before-after.png`, `13-3d-chat.png` to `20-3d-network.png`.
 
+## Radio stats
+
+**17 Dec, cloud**
+- New **Radio stats** page, opened from Network (a row at the top, or tap a station's link card to jump to its card). It shows:
+  - this station: sync state, coordinator, full or half duplex, frequency offset and loop delay;
+  - **Received band**: the spectrum across all 128 bins with the five sub-bands marked, averaged over a quarter second;
+  - **SNR per subcarrier** across the whole band;
+  - one card per station heard: its **constellation** (the station's own QAM), **EVM** (% and dB), SINR, MCS in and out, residual frequency offset, timing offset, rx and tx rate, block error rate, **per-subcarrier SNR** with the channel gain drawn over it, and a 30 s SINR history.
+- Where the numbers come from: the PHY (`phy_core`) measures them while it receives and the `mesh_phy` block posts them on a new `stats` message port 4 times a second. The MAC passes them to apps that ask for them (`"radio": true` in hello), as a `radio` event with the constellation points packed as int8. Stats never go over the air.
+- The MAC sends chat text at the lowest MCS that fits, so short messages are QPSK even on a strong link. The constellation therefore keeps the highest-order QAM heard from that station in the last 5 s, and its header names the MCS those points came from.
+- The page refreshes at most 5 times a second while open and once a second otherwise; cards are kept per station so the plots don't flicker.
+- Fake Air check, 5 stations, station 3 put behind 66 dB of path loss (the hub's `loss` command sets the whole loss, it does not add to it): station 0 hears 1 at 29 dB SINR and EVM 3.7%, 2 at 27 dB, 4 at 33 dB, and the weak station 3 at 18 dB with EVM 12.9% and a visibly noisy 16-QAM picture at MCS 6.
+- Tests, all passing in the cloud: ctest 8/8 (new `qa_mac_radio`: message packing and that only apps that ask get radio events; `qa_phy` also checks the stats), chat tests wire, engine, calls, new `test_radio` (9 tests), game cores and games, `test_app_smoke` offscreen with the new page (50 s), and `e2e_fake_air.py` with 5 stations (266 messages, no problems, voice call fine).
+- Fixed on the way: the app's `--script` steps used coarse timers, so two steps a second apart could run together late in a script; they now use precise timers.
+- Screenshots: `screens/21-radio-network.png`, `22-radio-stats.png`, `23-radio-stations.png`, `24-radio-weak-link.png`. `tests/radio_screens.py` makes them again.
+- Still to check on real radios: the spectrum and EVM with the E200's own gain control and real noise, and the page on the Mac screen.
+
 ## Known gaps
 
 - Real E200 on-air test not done (Step 1's last check).
@@ -107,7 +124,7 @@ On the Mac, in a terminal:
 ```
 source ~/radioconda/bin/activate     # wherever RadioConda is installed
 cd gr-ofdma_mesh
-./build.sh                      # builds, installs into RadioConda, runs the 7 test suites
+./build.sh                      # builds, installs into RadioConda, runs the 8 test suites
 ```
 
 On Ubuntu with RadioConda:

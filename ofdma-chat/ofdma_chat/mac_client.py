@@ -20,6 +20,9 @@ the payload under "data". The client adds:
     {"op": "connected", "station": 2, "epoch": 1234}   first answer of a MAC
     {"op": "mac_restart", "station": 2, "epoch": 99}   the MAC started again
     {"op": "lost"}                                     no answer for `timeout` s
+With radio=True the app also gets the PHY's radio stats every 0.25 s:
+    {"op": "radio", "psd_dbfs": [...], "links": [{"src": 1, "sinr_db": 21.3,
+     "evm_pct": 8.6, "sc_snr_db": [...], "points": [(i, q), ...], ...}], ...}
 
 The client only needs pyzmq; it does not import GNU Radio.
 """
@@ -38,12 +41,14 @@ DEFAULT_BASE_PORT = 56100
 
 class MacClient:
     def __init__(self, host="127.0.0.1", port=DEFAULT_BASE_PORT, ports=None, name="app",
-                 callback=None, heartbeat=2.0, timeout=5.0):
+                 callback=None, heartbeat=2.0, timeout=5.0, radio=False):
         """ports: MAC ports (0..15) whose messages this app receives (None = all).
-        callback: called from the client's thread with each event (instead of the queue)."""
+        callback: called from the client's thread with each event (instead of the queue).
+        radio: also receive the radio stats (constellation, EVM, spectrum)."""
         self.addr = "tcp://%s:%d" % (host, port)
         self.ports = None if ports is None else sorted(set(int(p) for p in ports))
         self.name = name
+        self.radio = bool(radio)
         self.callback = callback
         self.heartbeat = heartbeat
         self.timeout = timeout
@@ -125,6 +130,8 @@ class MacClient:
         poller = zmq.Poller()
         poller.register(sock, zmq.POLLIN)
         hello = {"op": "hello", "ports": self.ports, "name": self.name}
+        if self.radio:
+            hello["radio"] = True
         last_rx = time.time()
         next_hello = 0.0
         try:
@@ -174,6 +181,28 @@ class MacClient:
                             continue
                     if op == "rx":
                         ev["data"] = payload
+                    elif op == "radio":
+                        unpack_radio(ev, payload)
                     self._emit(ev)
         finally:
             sock.close(0)
+
+
+def unpack_radio(ev, payload):
+    """Put each link's constellation points, from the int8 payload of a "radio"
+    message, in the link as "points": a list of (i, q) floats."""
+    scale = float(ev.get("scale") or 64.0)
+    pos = 0
+    n_bytes = len(payload)
+    for lk in ev.get("links") or ():
+        n = int(lk.get("n_points", 0))
+        pts = []
+        for k in range(n):
+            if pos + 2 > n_bytes:
+                break
+            i = payload[pos] - 256 if payload[pos] > 127 else payload[pos]
+            q = payload[pos + 1] - 256 if payload[pos + 1] > 127 else payload[pos + 1]
+            pts.append((i / scale, q / scale))
+            pos += 2
+        lk["points"] = pts
+    return ev

@@ -54,6 +54,26 @@ void bind_blocks(py::module& m)
                    std::to_string(s.frame_no) + ">";
         });
 
+    py::class_<rx_link_stats>(m, "rx_link_stats", "Receive quality of one heard station")
+        .def_readonly("src", &rx_link_stats::src)
+        .def_readonly("frames", &rx_link_stats::frames)
+        .def_readonly("data_frames", &rx_link_stats::data_frames)
+        .def_readonly("mcs", &rx_link_stats::mcs)
+        .def_readonly("qm", &rx_link_stats::qm)
+        .def_readonly("sinr_db", &rx_link_stats::sinr_db)
+        .def_readonly("evm_pct", &rx_link_stats::evm_pct)
+        .def_readonly("evm_db", &rx_link_stats::evm_db)
+        .def_readonly("tau", &rx_link_stats::tau)
+        .def_readonly("cfo_res_hz", &rx_link_stats::cfo_res_hz)
+        .def_readonly("sc_snr_db", &rx_link_stats::sc_snr_db)
+        .def_readonly("chan_db", &rx_link_stats::chan_db)
+        .def_readonly("points", &rx_link_stats::points);
+
+    py::class_<phy_rx_stats>(m, "phy_rx_stats", "Receive statistics of a station PHY")
+        .def_readonly("frames", &phy_rx_stats::frames)
+        .def_readonly("psd_dbfs", &phy_rx_stats::psd_dbfs)
+        .def_readonly("links", &phy_rx_stats::links);
+
     py::class_<mesh_phy, gr::sync_block, gr::block, gr::basic_block, std::shared_ptr<mesh_phy>>(
         m, "mesh_phy", "OFDMA mesh station PHY (received samples in, transmit samples out)")
         .def(py::init(&mesh_phy::make),
@@ -64,8 +84,10 @@ void bind_blocks(py::module& m)
              py::arg("echo_delay") = -1,
              py::arg("max_echo_delay") = 196608,
              py::arg("status_interval") = 0.5,
-             py::arg("fc") = 2.45e9)
+             py::arg("fc") = 2.45e9,
+             py::arg("stats_interval") = 0.25)
         .def("status", &mesh_phy::status)
+        .def("take_rx_stats", &mesh_phy::take_rx_stats)
         .def("set_enabled", &mesh_phy::set_enabled, py::arg("on"))
         .def("set_half_duplex", &mesh_phy::set_half_duplex, py::arg("hd"));
 
