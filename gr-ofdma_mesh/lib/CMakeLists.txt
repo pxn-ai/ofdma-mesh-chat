@@ -100,6 +100,9 @@ add_test(NAME ofdma_mesh_qa_phy_slip_report COMMAND qa_phy --quick --quiet --sta
          --rx-delay 1:130000 --rx-jump 1:5:15000 --slip-report 0.1 --seconds 12 --from 7)
 add_test(NAME ofdma_mesh_qa_phy_slip_report_hd COMMAND qa_phy --quick --quiet --hd --stations 2
          --late 0:2 --rx-delay 1:130000 --rx-jump 0:5:16384 --slip-report 0.1 --seconds 12 --from 7)
+# a loop delay (128 ms) and search range as with 65536-sample IIO buffers
+add_test(NAME ofdma_mesh_qa_phy_big_buffers COMMAND qa_phy --quick --quiet --stations 2
+         --rx-delay 0:235584 --max-echo 458752 --seconds 7 --from 4)
 # speed of the Fake Air channel model (not a test)
 add_executable(bench_air bench_air.cc)
 target_link_libraries(bench_air gnuradio-ofdma_mesh)
