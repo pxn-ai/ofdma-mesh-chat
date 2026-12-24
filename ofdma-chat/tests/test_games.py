@@ -1,6 +1,7 @@
 """Matches over the stand-in network: lobbies, AI seats, 5-station Ludo and arena
-matches, a spectator joining mid-match, a player leaving, the host leaving, replays
-(damaged ones too), and the chat invite card. Needs the game core library (games/core, or $OFDMA_GAMES_LIB)."""
+matches, a spectator joining mid-match, who gets the arena's snapshots, a player leaving,
+the host leaving, replays (damaged ones too), and the chat invite card.
+Needs the game core library (games/core, or $OFDMA_GAMES_LIB)."""
 
 import itertools
 import os
@@ -50,6 +51,18 @@ def ludo_driver(gms, rng):
 def seen(sim, gms, mid):
     """Wait until every station has heard the match announced."""
     assert sim.run_until(lambda: all(mid in g.matches for g in gms), 10)
+
+
+def on_air(engine):
+    """What an engine sends from now on: (destinations, kind) of every record."""
+    out, send = [], engine.tr.send
+
+    def spy(dest, data, **kw):
+        dests = dest if dest == "all" else {dest} if isinstance(dest, int) else set(dest)
+        out.extend((dests, r.get("g") or r.get("k")) for r in wire.decode(data))
+        return send(dest, data, **kw)
+    engine.tr.send = spy
+    return out
 
 
 def run_with(sim, fn, cond, limit):
@@ -254,6 +267,58 @@ class TestGames(unittest.TestCase):
                                                    len(gms[0].replays[mid]), host.result))
             self.assertGreater(snaps, host.core.tick * 0.9)
             check_knockouts(self, gms, mid, rep, spectator=4)
+        finally:
+            sim.close()
+
+    def test_arena_snapshots_go_only_to_the_match(self):
+        # the MAC sends at the speed of the weakest station addressed, so a station that is
+        # not in the match must not be addressed: 0 hosts, 1 plays, 2 watches
+        sim, gms = setup(seed=3)
+        try:
+            mid = gms[0].host("arena", players=3, countdown_s=60)  # nobody is out before the test is over
+            seen(sim, gms, mid)
+            sim.engines[0].station_of.clear()  # the host need not know them from their presence
+            sent = on_air(sim.engines[0])
+
+            def heard(seconds):
+                del sent[:]
+                sim.run(seconds)
+                dests = [d for d, g in sent if g == "snap"]
+                return len(dests) / seconds, set().union(*dests) if dests else set()
+
+            gms[1].join(mid, 1)
+            gms[2].watch(mid)
+            gms[0].set_ai_seat(mid, 2)
+            sim.run(0.5)
+            gms[1].ready(mid)
+            sim.run(0.5)
+            self.assertTrue(gms[0].start(mid))
+            rate, to = heard(3.0)
+            self.assertEqual(to, {1, 2})
+            self.assertGreater(rate, 28)
+            for i in (3, 4):
+                self.assertEqual(gms[i].stats["got_snap"], 0)
+                self.assertEqual(gms[i].matches[mid].state, "playing")  # it still knows of the match
+            # a spectator comes in and another one goes
+            gms[3].watch(mid)
+            gms[2].leave(mid)
+            sim.run(0.5)
+            self.assertEqual(heard(1.0)[1], {1, 3})
+            self.assertTrue(gms[3].joined[mid].in_sync_with(gms[0].hosting[mid]))
+            # its "here" gets lost: the acknowledgements show that it still watches
+            gms[3].joined[mid].next_here = sim.clock.t + 1000
+            sim.run(protocol.VIEWER_TIMEOUT + 1)
+            self.assertEqual(heard(1.0)[1], {1, 3})
+            # its app stops: no more snapshots for it once it has been silent for a while
+            gms[3].joined.pop(mid)
+            sim.run(protocol.VIEWER_TIMEOUT + 1)
+            self.assertEqual(heard(1.0)[1], {1})
+            # the last player goes, the computer plays on: nothing to send
+            gms[1].leave(mid)
+            sim.run(0.5)
+            self.assertEqual(heard(1.0), (0, set()))
+            c = gms[0].joined[mid]
+            self.assertEqual(c.latest.hash(), gms[0].hosting[mid].core.hash())  # the host's own view goes on
         finally:
             sim.close()
 

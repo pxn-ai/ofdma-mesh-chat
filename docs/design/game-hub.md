@@ -23,7 +23,7 @@ ctypes over a plain C ABI keeps the build to one shared library and needs no pyb
 
 ## Hosting
 
-- The station that opens a match hosts it. In the mesh every station is one radio hop from the host, and every transmission reaches every station, so spectators cost no extra air time.
+- The station that opens a match hosts it. In the mesh every station is one radio hop from the host, and every transmission reaches every station, so spectators cost no extra air time. A block is sent at the speed of the weakest station it is addressed to, though, so what goes out often is addressed only to those who need it (see `snap`).
 - Host role moves nowhere: if the host leaves, the match ends and is saved as a replay (a later version could hand over to the next player using the last snapshot).
 
 ## Port 5 (game) records
@@ -40,7 +40,7 @@ MessagePack, same envelope style as the chat wire format. `g` names the record k
 | `start` | reliable | host | seed, options, seat table |
 | `act` | reliable | host | Ludo: roll and move, numbered |
 | `in` | unreliable, 66 ms lifetime | player | arena inputs for a tick (with the last few ticks repeated) |
-| `snap` | unreliable | host | arena snapshot: full every 2 s, deltas against the last snapshot each client acknowledged in between |
+| `snap` | unreliable, only to the match's players and watchers | host | arena snapshot: full every 2 s, deltas against the last snapshot each client acknowledged in between |
 | `ack` | unreliable | client | last snapshot tick received |
 | `sync` | reliable | host | catch-up for a late joiner: last full state plus the action log since |
 | `say` / `emo` | reliable / unreliable | anyone | spectator chat, floating emoji reactions |
@@ -101,6 +101,7 @@ Arena inputs and snapshots use `rt_mcs_backoff` like voice, and the MAC's schedu
 - Every record carries the sender's chat id `i`. A host may not yet know a new station's id from its presence beacon, and a join must not wait for it.
 - The host numbers its seat tables and option sets (`sv`). Reliable records can arrive out of order, so receivers drop an older table.
 - `ann` goes out reliably when a match is made, starts and ends, and unreliably every 2 s in between.
+- Arena snapshots are addressed to the stations of the seated people and of the watchers heard from lately, not to everyone. Sent to everyone, they went at the speed of the weakest station in range: one weak bystander took the match from 30 pictures a second to between 0 and 4 (measured over Fake Air), and it now stays at 20.
 - Arena snapshots: a full snapshot every 30 ticks (1 s), deltas against the oldest baseline any viewer acknowledged in the last second. The codec moves the baseline forward by straight-line flight before diffing, then codes changed 32-bit words as zig-zag varints with a word mask. No zlib.
 - Lag compensation: each input carries how many ticks the player is behind the host (0 to 9, so up to 300 ms), and new shots catch up that far.
 - The `end` record carries a last full arena snapshot, so a station that lost the final deltas still ends on the host's state.

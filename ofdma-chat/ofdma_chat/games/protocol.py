@@ -3,7 +3,9 @@
 
 The station that opens a match hosts it. Everyone is one radio hop from the host
 and every transmission reaches every station, so the host sends each update once
-to "all" and players and spectators hear the same stream.
+and players and spectators hear the same stream. The MAC sends at the speed the
+weakest station addressed can take, so the arena's 30 snapshots a second go only to
+the stations in the match: a far one that is not part of it must not slow them down.
 
 Records go on port 5 in the chat wire format, each {"k": "g", "g": kind, "m": match}:
 
@@ -17,7 +19,8 @@ Records go on port 5 in the chat wire format, each {"k": "g", "g": kind, "m": ma
     do     Ludo player to host: roll, or move a token
     act    host to all: Ludo roll or move number n, with the board hash after it
     in     arena player to host: packed input, unreliable, 100 ms lifetime
-    snap   host to all: arena snapshot (delta against what everyone acknowledged)
+    snap   host to players and spectators: arena snapshot (delta against what
+           everyone acknowledged)
     ack    arena client to host: newest snapshot tick it decoded
     here   spectator to host every 4 s, for the viewer count
     sync   host to one station: everything a late joiner needs
@@ -103,6 +106,7 @@ class Host:
         self.seats = [[None, False, False] for _ in range(players)]
         self.seats[0] = [mgr.engine.iid, False, True]
         self.spectators = {}  # iid -> last heard
+        self.at = {}  # iid -> station this person last wrote from
         self.state = "lobby"
         self.next_ann = 0.0
         self.core = None
@@ -133,9 +137,18 @@ class Host:
         self.mgr.broadcast(ann, reliable=reliable, lifetime=None if reliable else 1.0)
         self.next_ann = self.mgr.clock() + ANN_EVERY
 
-    def viewers(self):
+    def watching(self):
         now = self.mgr.clock()
-        return sum(1 for t in self.spectators.values() if now - t < VIEWER_TIMEOUT)
+        return [iid for iid, t in self.spectators.items() if now - t < VIEWER_TIMEOUT]
+
+    def viewers(self):
+        return len(self.watching())
+
+    def audience(self):
+        """The other stations that draw this match: people in a seat, and whoever watches."""
+        people = [s[0] for s in self.seats if s[0] is not None and not s[1]] + self.watching()
+        station_of = self.mgr.engine.station_of
+        return sorted({self.at.get(i, station_of.get(i)) for i in people} - {None, self.mgr.engine.station})
 
     def progress(self):
         if self.core is None:
@@ -295,10 +308,13 @@ class Host:
         if old is None or t >= old[1]:
             self.inputs[seat] = (int(rec.get("p", 0)), t)
 
-    def on_ack(self, station, tick):
+    def on_ack(self, station, tick, iid=None):
+        now = self.mgr.clock()
         old = self.acks.get(station)
         if old is None or tick >= old[0]:
-            self.acks[station] = (tick, self.mgr.clock())
+            self.acks[station] = (tick, now)
+        if iid in self.spectators:  # it draws them, even if its last few "here" got lost
+            self.spectators[iid] = now
 
     def arena_tick(self, now):
         a = self.core
@@ -341,7 +357,7 @@ class Host:
         if base is None:
             self.last_full = a.tick
         data = cores.snap_encode(a, base)
-        self.mgr.broadcast(_rec("snap", self.id, d=data), reliable=False, lifetime=0.1)
+        self.mgr.broadcast(_rec("snap", self.id, d=data), reliable=False, lifetime=0.1, dests=self.audience())
         self.mgr.local_snapshot(self.id, data)
 
     # -------------------------------------------------------------- all games
@@ -682,10 +698,11 @@ class GameManager:
             return self.engine.iid
         return self.engine.iid_at.get(station)
 
-    def broadcast(self, rec, reliable=True, lifetime=None):
+    def broadcast(self, rec, reliable=True, lifetime=None, dests="all"):
+        """Send a record to every station, or to a list of them, and to our own client."""
         self.stats["sent_" + rec["g"]] += 1
-        if self.engine.connected:
-            self.engine._send_records("all", [rec], port=PORT_GAME, reliable=reliable, lifetime=lifetime,
+        if self.engine.connected and dests:
+            self.engine._send_records(dests, [rec], port=PORT_GAME, reliable=reliable, lifetime=lifetime,
                                       frame=8000)
         self.on_record(rec, self.engine.station, local=True)
 
@@ -736,6 +753,8 @@ class GameManager:
             self.notify("matches" if new else "match", mid)
             return
         if host is not None:  # requests to the host
+            if sender is not None and not local:
+                host.at[sender] = src
             if g == "join" and sender is not None:
                 host.on_join(sender, src, int(r.get("s", -1)))
             elif g == "leave" and sender is not None:
@@ -747,7 +766,7 @@ class GameManager:
             elif g == "in":
                 host.on_input(src, r)
             elif g == "ack":
-                host.on_ack(src, int(r.get("t", 0)))
+                host.on_ack(src, int(r.get("t", 0)), sender)
             elif g == "here" and sender is not None and host.seat_of(sender) is None:
                 host.spectators[sender] = self.clock()
             elif g == "resync":
