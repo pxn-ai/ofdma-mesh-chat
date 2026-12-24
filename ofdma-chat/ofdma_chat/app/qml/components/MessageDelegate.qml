@@ -517,6 +517,12 @@ Item {
                     blur: 1.0
                     visible: !full.visible || full.status !== Image.Ready
                 }
+                Rectangle {   // behind a see-through picture: dark and light lines both show on it
+                    anchors.fill: parent
+                    radius: thumbImg.radius
+                    color: "#9098a3"
+                    visible: !!row.att && row.att.mime === "image/png" && full.status === Image.Ready
+                }
                 RoundImage {
                     id: full
                     anchors.fill: parent

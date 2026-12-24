@@ -22,6 +22,12 @@ Onboarding, ChatList, ChatView, ChatSettings, ContactInfo, GroupInfo, NewGroup, 
 
 Avatar, Badge, CallScreen, Composer, EmojiPicker, ReactionPicker, PollDialog, ImageViewer, MessageDelegate, MeshGraph, the radio plots (Scope, Constellation, SpectrumPlot, BandSnr, ChannelBars), ColorPicker, Effects, menus, buttons and fields.
 
+## Pictures
+
+- Photos are turned the right way up (their EXIF note), made at most 1600 pixels wide or high and sent as JPEG.
+- Pictures with see-through parts are sent as PNG up to 1 MB, else as JPEG on white. The app shows PNGs on a mid grey, so dark and light lines are both visible in every theme.
+- The small preview inside the message and people's own pictures are JPEGs on white.
+
 ## Themes
 
 8 built in: Daylight, Aurora, Sunset, Ocean, Terminal, Rose, Mono, Midnight, plus the theme editor for custom ones.

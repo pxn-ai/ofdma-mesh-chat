@@ -16,7 +16,7 @@ import time
 
 from PySide6.QtCore import (QObject, Signal, Slot, Property, QTimer, QUrl, QBuffer, QByteArray,
                             QIODevice, Qt, QSize)
-from PySide6.QtGui import QImage, QGuiApplication, QColor, QDesktopServices
+from PySide6.QtGui import QImage, QImageReader, QPainter, QGuiApplication, QColor, QDesktopServices
 from PySide6.QtQuick import QQuickImageProvider
 
 from ..engine import ALL, chat_kind, direct_id
@@ -32,6 +32,7 @@ EFFECTS = {"🎉": "confetti", "🎊": "confetti", "🥳": "confetti", "❤️":
            "✨": "stars", "🎆": "fireworks", "🎇": "fireworks", "🚀": "rocket"}
 MAX_FILE = 64 << 20
 IMAGE_MAX_SIDE = 1600
+PNG_MAX = 1 << 20  # a see-through picture bigger than this goes out as a JPEG on white
 
 
 def mcs_name(mcs):
@@ -944,7 +945,7 @@ class Backend(QObject):
         mime = mimetypes.guess_type(path)[0] or "application/octet-stream"
         name = os.path.basename(path)
         if mime.startswith("image/") and not mime.endswith("gif"):
-            img = QImage(path)
+            img = _read_image(path)
             if not img.isNull():
                 self._send_image(img, name, caption)
                 return
@@ -956,13 +957,17 @@ class Backend(QObject):
     def _send_image(self, img, name, caption=""):
         if max(img.width(), img.height()) > IMAGE_MAX_SIDE:
             img = img.scaled(IMAGE_MAX_SIDE, IMAGE_MAX_SIDE, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        data = _encode(img, "JPG", 82)
+        data, ext, mime = None, ".png", "image/png"
+        if _see_through(img):
+            data = _encode(img, "PNG", -1)
+        img = _on_white(img)
+        if data is None or len(data) > PNG_MAX:
+            data, ext, mime = _encode(img, "JPG", 82), ".jpg", "image/jpeg"
         thumb = _encode(img.scaled(28, 28, Qt.KeepAspectRatio, Qt.SmoothTransformation), "JPG", 60)
         meta = {"w": img.width(), "h": img.height(), "th": thumb}
-        base = os.path.splitext(name)[0] + ".jpg"
+        base = os.path.splitext(name)[0] + ext
         cid = self._current
-        self._safe(lambda: self.engine.send_file(cid, data, kind="image", name=base, mime="image/jpeg",
-                                                 meta=meta))
+        self._safe(lambda: self.engine.send_file(cid, data, kind="image", name=base, mime=mime, meta=meta))
         self.play("send")
 
     @Slot(result=bool)
@@ -1237,10 +1242,11 @@ class Backend(QObject):
     @Slot(str)
     def setAvatar(self, url):
         path = QUrl(url).toLocalFile() if url.startswith("file:") else url
-        img = QImage(path)
+        img = _read_image(path)
         if img.isNull():
             self.toast.emit("That is not a picture")
             return
+        img = _on_white(img)
         side = min(img.width(), img.height())
         img = img.copy((img.width() - side) // 2, (img.height() - side) // 2, side, side)
         img = img.scaled(256, 256, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
@@ -1381,6 +1387,34 @@ def _key(s):
         return int(o), int(n)
     except (ValueError, AttributeError):
         return None
+
+
+def _read_image(path):
+    """A picture file the right way up: phones store photos as the sensor saw them, with a
+    note on how to turn them."""
+    r = QImageReader(path)
+    r.setAutoTransform(True)
+    return r.read()
+
+
+def _see_through(img):
+    """Whether any pixel lets the background through (an alpha channel alone does not say)."""
+    if not img.hasAlphaChannel():
+        return False
+    a, w = img.convertToFormat(QImage.Format_Alpha8), img.width()
+    return any(bytes(a.constScanLine(y))[:w].count(255) < w for y in range(a.height()))
+
+
+def _on_white(img):
+    """JPEG has no transparency: put the picture on white, or see-through parts turn black."""
+    if not img.hasAlphaChannel():
+        return img
+    out = QImage(img.size(), QImage.Format_RGB32)
+    out.fill(Qt.white)
+    p = QPainter(out)
+    p.drawImage(out.rect(), img)
+    p.end()
+    return out
 
 
 def _encode(img, fmt, quality):

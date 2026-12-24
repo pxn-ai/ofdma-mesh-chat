@@ -43,6 +43,12 @@ Item {
             PinchHandler { target: img; minimumScale: 0.5; maximumScale: 6 }
             TapHandler { onDoubleTapped: { img.scale = img.scale > 1.01 ? 1 : 2.2; if (img.scale === 1) { img.x = 0; img.y = 0 } } }
             scale: root.shown ? 1 : 0.85
+            Rectangle {   // behind a see-through picture, as in the chat
+                z: -1
+                anchors.centerIn: parent
+                width: img.paintedWidth; height: img.paintedHeight
+                color: "#9098a3"
+            }
         }
     }
     Row {
