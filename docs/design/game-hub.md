@@ -127,7 +127,7 @@ Arena inputs and snapshots use `rt_mcs_backoff` like voice, and the MAC's schedu
 
 **Not built yet**
 - Interpolating other vehicles 100 ms behind is in the client (`interpolated()`) but the arena screen draws the newest snapshot.
-- Not yet run over Fake Air with the real MAC, or on radios. That needs GNU Radio, so it is a Mac step.
+- Not yet run on radios. Over Fake Air with the real MAC see PROGRESS.md, "Fixes from the December review".
 
 ### Look, 13 Dec late evening
 

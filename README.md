@@ -298,9 +298,9 @@ All measured in simulation (Fake Air) on Linux and macOS. Details in [`docs/PROG
 
 | Step | Status |
 |---|---|
-| 1. Modem, MAC and Fake Air | ✅ Done in simulation · ⏳ on-air test on real E200s |
+| 1. Modem, MAC and Fake Air | ✅ Done in simulation, first runs on two E200s · ⏳ on-air test with more |
 | 2. Chat app with calls and files | ✅ Done · ⏳ group calls |
-| 3. Game Hub with Ludo and arena battle | ✅ Built and tested on simulated stations · ⏳ Fake Air and radio runs |
+| 3. Game Hub with Ludo and arena battle | ✅ Built, tested on simulated stations and over Fake Air · ⏳ radio runs |
 | 4. Customisation, hardening, packaging | ⏳ Not started (themes and a theme editor already exist) |
 
 Not built yet: group calls, chat folders and end-to-end encryption.
