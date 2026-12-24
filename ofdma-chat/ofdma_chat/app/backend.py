@@ -20,6 +20,7 @@ from PySide6.QtGui import QImage, QGuiApplication, QColor, QDesktopServices
 from PySide6.QtQuick import QQuickImageProvider
 
 from ..engine import ALL, chat_kind, direct_id
+from ..games.protocol import REPLAY_MIME
 from ..radio import RadioView
 from . import util
 from .models import ChatListModel, MessageModel, ContactModel, file_url
@@ -338,7 +339,8 @@ class Backend(QObject):
                 "thumb": ("image://thumb/" + fid) if th else "", "url": file_url(path) if complete else "",
                 "progress": prog, "complete": complete, "loading": fid in self.engine.fetch,
                 "du": float(a.get("du", 0) or 0), "duText": util.duration_label(a.get("du", 0)),
-                "wv": list(a.get("wv", []))[:64]}
+                "wv": list(a.get("wv", []))[:64],
+                "replay": a.get("mi") == REPLAY_MIME or str(a.get("nm", "")).lower().endswith(".ofr")}
 
     # ================================================================== properties
     def _me(self):
@@ -1144,6 +1146,15 @@ class Backend(QObject):
         k = _key(key)
         if k:
             self.engine.download(self._current, *k)
+
+    def file_path_of(self, key):
+        """Where the file of a message in the open chat is, or None until it is complete."""
+        k = _key(key)
+        m = self.engine.store.message(self._current, *k) if k else None
+        if not m or not m["att"] or not m["att"].get("f"):
+            return None
+        _, complete, path = self.engine.file_state(m["att"]["f"])
+        return path if complete else None
 
     @Slot(str, result=str)
     def exportFile(self, key):

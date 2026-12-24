@@ -1,15 +1,18 @@
 """Matches over the stand-in network: lobbies, AI seats, 5-station Ludo and arena
-matches, a spectator joining mid-match, a player leaving, the host leaving, replays,
-and the chat invite card. Needs the game core library (games/core, or $OFDMA_GAMES_LIB)."""
+matches, a spectator joining mid-match, a player leaving, the host leaving, replays
+(damaged ones too), and the chat invite card. Needs the game core library (games/core, or $OFDMA_GAMES_LIB)."""
 
+import itertools
 import os
 import random
 import sys
 import unittest
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import Sim, ALL  # noqa: E402
+from ofdma_chat import wire  # noqa: E402
 from ofdma_chat.games import cores  # noqa: E402
 
 if cores.available():
@@ -253,6 +256,61 @@ class TestGames(unittest.TestCase):
             check_knockouts(self, gms, mid, rep, spectator=4)
         finally:
             sim.close()
+
+    def test_damaged_replays(self):
+        # a replay can come from another station: whatever is in the file, it either plays
+        # or raises ValueError
+        rng = random.Random(12)
+        opts = {"ludo": cores.options_dict(cores.ludo_options()), "arena": cores.options_dict(cores.arena_options())}
+        packed = [cores.pack_input(rng.randint(-127, 127), rng.randint(-127, 127), True) for _ in range(5 * 400)]
+        flat = b"".join((p & 0xFFFFFFFF).to_bytes(4, "little") for p in packed)
+        good = {"ludo": {"v": 1, "gm": "ludo", "nm": "Ludo", "seats": [[7, False, True], [None, True, True]],
+                         "opt": opts["ludo"], "seed": 0, "log": [[6, -1], [0, 0], [3, -1], [0, 0]]},
+                "arena": {"v": 1, "gm": "arena", "nm": "Arena", "seats": [[7, False, True], [None, True, True]],
+                          "opt": opts["arena"], "seed": 5, "in": zlib.compress(flat)}}
+
+        def play(rep, most=10 ** 6):
+            data = rep if isinstance(rep, bytes) else b"OFR1" + wire.packb(rep)
+            r = protocol.Replay(data)
+            return sum(1 for _ in itertools.islice(getattr(r, r.game)(), most))
+
+        self.assertEqual((play(good["ludo"]), play(good["arena"])), (5, 401))
+        bomb = zlib.compress(bytes(protocol.REPLAY_INPUTS_MAX + 20), 9)
+        self.assertLess(len(bomb), 40000)
+        bad = [("ludo", "gm", "chess"), ("ludo", "gm", ["ludo"]), ("ludo", "seats", [[7, False, True]]),
+               ("ludo", "seats", [[7, False, True]] * 5), ("ludo", "seats", [7, 8]), ("ludo", "seats", 3),
+               ("ludo", "seats", [[-1, False, True]] * 2), ("ludo", "seats", [[1 << 63, False, True]] * 2),
+               ("ludo", "opt", {"cheat": 1}), ("ludo", "opt", {"__class__": 1}), ("ludo", "opt", []),
+               ("ludo", "log", [[7, -1]]), ("ludo", "log", [[6, -1], [0, 9]]), ("ludo", "log", [[6, -1], [6, -1]]),
+               ("ludo", "log", [["x", "y"]]), ("ludo", "log", [[float("inf"), 0]]), ("ludo", "log", None),
+               ("arena", "opt", {"players": 2, "rockets": 9}), ("arena", "seed", "x"), ("arena", "in", 1 << 40),
+               ("arena", "in", b"junk"), ("arena", "in", good["arena"]["in"][:-9]), ("arena", "in", bomb),
+               ("arena", "in", zlib.compress(flat[:-3]))]
+        for game, key, value in bad:
+            with self.subTest(game=game, key=key, value=repr(value)[:40]), self.assertRaises(ValueError):
+                play(dict(good[game], **{key: value}))
+        for data in (b"", b"OFR1", b"PK\x03\x04" + bytes(50), b"OFR1" + wire.packb([1, 2])):
+            self.assertRaises(ValueError, play, data)
+        # damage at random: bytes of the file, then values that still make a readable file
+        played = 0
+        for k in range(1200):
+            game = protocol.GAMES[k % 2]
+            data = dict(good[game], opt=dict(good[game]["opt"]))
+            if k < 400:
+                data = bytearray(b"OFR1" + wire.packb(data))
+                for _ in range(rng.randint(1, 4)):
+                    data[rng.randrange(len(data))] = rng.randrange(256)
+                data = bytes(data)
+            else:
+                for name in rng.sample(sorted(data["opt"]), 2):
+                    data["opt"][name] = rng.choice((-(1 << 31), -7, -1, 0, 1, 2, 60, 1000, (1 << 31) - 1, 1 << 40))
+                data["log"] = [[rng.choice((0, 0, 1, 5, 6)), rng.randint(-1, 3)] for _ in range(30)]
+                data["in"] = zlib.compress(rng.randbytes(20 * 200))
+            try:
+                played += play(data, 200) > 1
+            except ValueError:
+                pass
+        self.assertGreater(played, 300)
 
     def test_host_watches_its_own_match(self):
         # a station hosts a match, lets the computer play every seat (its own too) and

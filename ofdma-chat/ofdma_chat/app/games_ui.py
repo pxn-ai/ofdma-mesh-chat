@@ -243,7 +243,7 @@ class GameHub(QObject):
                         rep = protocol.Replay(f.read())
                 except Exception:
                     continue
-                out.append({"file": name, "title": rep.r.get("nm", ""), "game": rep.game,
+                out.append({"file": name, "title": rep.title, "game": rep.game,
                             "when": time.strftime("%d %b %H:%M", time.localtime(rep.r.get("at", 0)))})
         return out
 
@@ -494,16 +494,21 @@ class GameHub(QObject):
     # ------------------------------------------------------------------ replays
     @Slot(str)
     def playReplay(self, name):
+        """Play a match again. name: a match id, a file in the replay folder, or the key of a
+        message in the open chat that carries a replay."""
         data = self.gm.replays.get(name)
         if data is None:
             path = os.path.join(self.gm.replay_dir or "", os.path.basename(name))
-            if not os.path.exists(path):
-                path = self.b.file_path_of(name) if hasattr(self.b, "file_path_of") else None
-            if not path or not os.path.exists(path):
+            if not os.path.isfile(path):
+                path = self.b.file_path_of(name)
+            if not path or not os.path.isfile(path):
                 self.b.toast.emit("Replay not found")
                 return
             with open(path, "rb") as f:
                 data = f.read()
+        if not cores.available():
+            self.b.toast.emit("Games need the game core library: run games/core/build.sh")
+            return
         try:
             self._replay = ReplayPlayer(self, protocol.Replay(data))
         except ValueError:
@@ -918,6 +923,10 @@ class ReplayPlayer:
             except StopIteration:
                 self.done = True
                 break
+            except ValueError:  # a move that does not fit: stop at the last good board
+                self.done = True
+                self.hub.b.toast.emit("The rest of this replay is damaged")
+                break
             if self.game == "arena":
                 self.ko.add(self.state.copy())
 
@@ -931,7 +940,7 @@ class ReplayPlayer:
                           ("Computer %d" % (i + 1) if self.game == "arena" else "Computer"),
                           "ai": bool(ai), "ready": True, "empty": False, "me": iid == self.hub.e.iid,
                           "color": PLAYER_COLORS[col], "colorName": LUDO_NAMES[col] if self.game == "ludo" else ""})
-        return {"id": "replay", "game": self.game, "title": (self.rep.r.get("nm") or "Match") + " (replay)",
+        return {"id": "replay", "game": self.game, "title": (self.rep.title or "Match") + " (replay)",
                 "state": "ended" if self.done else "playing", "seats": seats, "host": False, "replay": True,
                 "mySeat": -1, "watching": True, "viewers": 0, "canStart": False, "options": [],
                 "result": "Replay finished" if self.done else "", "synced": True, "speed": self.speed,

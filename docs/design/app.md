@@ -32,6 +32,6 @@ Avatar, Badge, CallScreen, Composer, EmojiPicker, ReactionPicker, PollDialog, Im
 - `--script` lets tests click and type through the app (steps run on precise timers).
 - `tests/test_radio.py` checks the stats view; `tests/radio_screens.py` takes the stats screenshots over Fake Air.
 
-## Game Hub hooks (Step 3)
+## Game Hub (Step 3)
 
-The Game Hub will be a new page and a chat card type (invite and Watch live), using the same theme tokens and sound packs. See game-hub.md.
+The Game Hub is a page, a full-window room and a chat card type (invite and Watch live), using the same theme tokens and sound packs. See game-hub.md.

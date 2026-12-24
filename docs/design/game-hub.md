@@ -105,7 +105,7 @@ Arena inputs and snapshots use `rt_mcs_backoff` like voice, and the MAC's schedu
 - Lag compensation: each input carries how many ticks the player is behind the host (0 to 9, so up to 300 ms), and new shots catch up that far.
 - The `end` record carries a last full arena snapshot, so a station that lost the final deltas still ends on the host's state.
 - If a player leaves mid-match the computer takes the seat. If the host leaves, everyone ends the match after 10 s (`host left`).
-- Replays: `OFR1` + MessagePack (game, options, seats, seed, result, Ludo acts or zlib-packed arena inputs). They play back in the room at 1x or 4x and can be shared into a chat as a file.
+- Replays: `OFR1` + MessagePack (game, options, seats, seed, result, Ludo acts or zlib-packed arena inputs). They play back in the room at 1x or 4x and can be shared into a chat as a file, which plays from its message (a click) at any station. A file that is no replay, or is damaged, is refused, or stops at its last good board.
 
 **Measured (cloud, simulated mesh with 30 ms latency and jitter)**
 - C++ tests 3/3. The careful Ludo AI beats random play in 527 of 600 games. 20 of 20 AI arena matches replay bit for bit.

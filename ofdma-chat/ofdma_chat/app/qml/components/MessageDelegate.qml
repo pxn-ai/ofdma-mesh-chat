@@ -594,7 +594,7 @@ Item {
                 color: row.mine ? Style.alpha("white", 0.2) : Style.alpha(Theme.accent, 0.18)
                 Icon {
                     anchors.centerIn: parent
-                    name: row.att && row.att.complete ? "file" : (row.att && row.att.loading ? "close" : "download")
+                    name: row.att && row.att.complete ? (row.att.replay ? "play" : "file") : (row.att && row.att.loading ? "close" : "download")
                     size: Style.px(22)
                     color: row.mine ? row.fg : Theme.accent
                 }
@@ -615,7 +615,7 @@ Item {
                 Label2 { width: parent.width; text: row.att ? row.att.name : ""; size: 14; color: row.fg; font.weight: Font.Medium; elide: Text.ElideMiddle }
                 Label2 {
                     width: parent.width
-                    text: row.att ? (row.att.loading ? Math.round(row.att.progress * 100) + "% of " + row.att.sizeText : row.att.sizeText + (row.att.name.indexOf(".") > 0 ? " · " + row.att.name.split(".").pop().toUpperCase() : "")) : ""
+                    text: row.att ? (row.att.loading ? Math.round(row.att.progress * 100) + "% of " + row.att.sizeText : row.att.replay ? "Match replay · " + row.att.sizeText : row.att.sizeText + (row.att.name.indexOf(".") > 0 ? " · " + row.att.name.split(".").pop().toUpperCase() : "")) : ""
                     size: 12; color: row.fgDim
                 }
             }
@@ -623,7 +623,8 @@ Item {
                 anchors.fill: parent
                 cursorShape: Qt.PointingHandCursor
                 onClicked: {
-                    if (row.att.complete) { var u = Backend.exportFile(row.key); if (u) Backend.openUrl(u) }
+                    if (row.att.complete && row.att.replay) Games.playReplay(row.key)
+                    else if (row.att.complete) { var u = Backend.exportFile(row.key); if (u) Backend.openUrl(u) }
                     else if (!row.att.loading) Backend.download(row.key)
                 }
             }

@@ -156,6 +156,13 @@ def script():
                       "assert not ko or games._ko_props()['active']")
         at(1.5, "py", "games.stopKnockout(); games.setAutoReplay(True)")
         at(0.5, "gameClose")
+        # its host shares the replay in the chat: it plays from the message
+        at(0.3, "py", "gm = demo.bots[1].games; h = gm.hosting[games._smoke_mid]; "
+                      "h.state == 'ended' or h.finish({'winner': 0, 'teams': False}); "
+                      "games._smoke_key = '%d:%d' % gm.share_replay(backend.current, h.id)[1:]")
+        at(1.5, "py", "games.playReplay(games._smoke_key); "
+                      "assert games._replay and games.room['title'].endswith('(replay)'), games.room; games.replaySpeed(4)")
+        at(1.0, "gameClose")
     at(1.5, "quit")
     return steps
 

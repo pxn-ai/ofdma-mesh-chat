@@ -56,6 +56,8 @@ RESYNC_AFTER = 2.0
 GAMES = ("ludo", "arena")
 SEATS = {"ludo": (2, 4), "arena": (2, 5)}
 TITLES = {"ludo": "Ludo", "arena": "Arena battle"}
+REPLAY_MIME = "application/x-ofdma-replay"
+REPLAY_INPUTS_MAX = 1 << 25  # bytes of arena inputs a replay may unpack to (15 hours of play)
 
 
 def _rec(kind, mid, **kw):
@@ -903,9 +905,8 @@ class GameManager:
     def share_replay(self, cid, mid):
         """Send a finished match's replay into a chat as a file."""
         data = self.replays[mid]
-        info = self.matches[mid]
-        return self.engine.send_file(cid, data, kind="file", name="%s replay.ofr" % (info.title or "match"),
-                                     mime="application/x-ofdma-replay")
+        return self.engine.send_file(cid, data, kind="file", mime=REPLAY_MIME,
+                                     name="%s replay.ofr" % (Replay(data).title or "match"))
 
     # -------------------------------------------------------------- clock
     def tick(self):
@@ -943,20 +944,43 @@ def replay_bytes(host):
 
 
 class Replay:
-    """A saved match, played again on the same core."""
+    """A saved match, played again on the same core. The file may come from another
+    station, so a damaged one raises ValueError: here, or from ludo() or arena() when an
+    option or a move turns out not to fit the game."""
 
     def __init__(self, data):
         if data[:4] != b"OFR1":
             raise ValueError("not a match replay")
-        self.r = wire.unpackb(data[4:])
-        self.game = self.r["gm"]
-        self.seats = self.r["seats"]
+        self.r = r = wire.unpackb(data[4:])
+        try:
+            self.game = r["gm"]
+            self.title = str(r.get("nm") or "")[:200]
+            self.opts = {str(k): int(v) for k, v in r["opt"].items()}
+            self.seats = [[None if iid is None else int(iid), bool(ai), bool(ready)] for iid, ai, ready in r["seats"]]
+            lo, hi = SEATS[self.game]
+            fits = lo <= len(self.seats) <= hi and all(0 <= (s[0] or 0) < 1 << 63 for s in self.seats)
+            if self.game == "ludo":
+                self.log = [(int(roll), int(token)) for roll, token in r["log"]]
+            else:
+                self.seed = int(r["seed"])
+                self.packed = r["in"]
+                fits = fits and isinstance(self.packed, bytes)
+        except (KeyError, TypeError, AttributeError, OverflowError) as e:
+            raise ValueError("damaged match replay") from e
+        if not fits:
+            raise ValueError("damaged match replay")
+
+    def _options(self, make, **kw):
+        try:
+            return make(**dict(self.opts, players=len(self.seats), **kw))
+        except (KeyError, TypeError) as e:
+            raise ValueError("the replay uses options this version does not know") from e
 
     def ludo(self):
         """Every board, from the start to the end."""
-        g = cores.Ludo(cores.ludo_options(**dict(self.r["opt"], players=len(self.seats))))
+        g = cores.Ludo(self._options(cores.ludo_options))
         yield g
-        for roll, token in self.r["log"]:
+        for roll, token in self.log:
             if roll:
                 g.roll(roll)
             else:
@@ -965,11 +989,16 @@ class Replay:
 
     def arena(self):
         """Every tick's state, from the start to the end."""
-        n = len(self.seats)
         ai = sum(1 << i for i, s in enumerate(self.seats) if s[1])
-        a = cores.Arena(cores.arena_options(**dict(self.r["opt"], players=n, ai_mask=ai)), self.r["seed"])
+        a = cores.Arena(self._options(cores.arena_options, ai_mask=ai), self.seed)
+        z = zlib.decompressobj()
+        try:
+            flat = z.decompress(self.packed, REPLAY_INPUTS_MAX)
+        except zlib.error as e:
+            raise ValueError("damaged match replay") from e
+        if not z.eof or len(flat) % 20:  # cut short, or far too long
+            raise ValueError("damaged match replay")
         yield a
-        flat = zlib.decompress(self.r["in"])
         for k in range(0, len(flat), 20):
             packed = [int.from_bytes(flat[k + 4 * i:k + 4 * i + 4], "little", signed=True) for i in range(5)]
             a.step(packed)
