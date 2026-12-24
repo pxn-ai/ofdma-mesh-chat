@@ -50,7 +50,7 @@ parameters:
 -   id: buffer_size
     label: RX IIO buffer (samples)
     dtype: int
-    default: '16384'
+    default: '32768'
     hide: part
 -   id: tx_buffer_size
     label: TX IIO buffer (samples)

@@ -51,7 +51,8 @@ public:
      * \param allow_coordinator whether this station may become coordinator
      * \param listen_time seconds of listening before becoming coordinator (plus 0.5 s per id)
      * \param echo_delay known loop delay in samples, -1 to measure it
-     * \param max_echo_delay loop delay search range in samples
+     * \param max_echo_delay loop delay search range in samples: 5 TX IIO buffers plus
+     *        2 RX buffers cover the real delay (loop_delay_range() in Python)
      * \param status_interval seconds between status messages (0 = never)
      * \param fc carrier frequency in Hz (turns frequency offset into clock offset)
      * \param stats_interval seconds between receive statistics on the stats port
@@ -62,7 +63,7 @@ public:
                      bool allow_coordinator = true,
                      double listen_time = 1.0,
                      int echo_delay = -1,
-                     int max_echo_delay = 196608,
+                     int max_echo_delay = 229376,
                      double status_interval = 0.5,
                      double fc = 2.45e9,
                      double stats_interval = 0.25);

@@ -224,11 +224,13 @@ python3 -m ofdma_chat.app.main --station 0          # on each computer, with its
 
 A suggested start: radios a few metres apart, TX attenuation 10 dB, RX gain 40 dB. Every station
 should print `synced to 0` and hear the others well above 10 dB. Keep the default IIO buffers
-(TX 32768, RX 16384; `--tx-buffer`, `--rx-buffer`), keep laptops on mains power, and add
-`--realtime` where the OS allows it. The station watches the radio's own underflow and overflow
-flags and re-measures its timing at once when samples are lost (`--no-slip-watch` turns that off).
-At very close range (under a metre) try RX gain 30 dB and TX attenuation 20 dB. The on-air test
-on real E200s is still to do; see [`gr-ofdma_mesh/README.md`](gr-ofdma_mesh/README.md).
+(32768 samples each way), keep laptops on mains power, and add `--realtime` where the OS allows
+it. The station watches the radio's own underflow and overflow flags and re-measures its timing
+at once when samples are lost (`--no-slip-watch` turns that off). If the log keeps showing
+`radio RX overflow`, `--rx-buffer 65536` loses less for 17 ms more delay. At very close range
+(under a metre) try RX gain 30 dB and TX attenuation 20 dB. Two E200s have run on air so far;
+see [`gr-ofdma_mesh/README.md`](gr-ofdma_mesh/README.md) and
+[`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ---
 

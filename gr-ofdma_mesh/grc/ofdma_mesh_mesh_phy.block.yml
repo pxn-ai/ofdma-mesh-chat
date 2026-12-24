@@ -32,7 +32,7 @@ parameters:
 -   id: max_echo_delay
     label: Max loop delay (samples)
     dtype: int
-    default: '196608'
+    default: '229376'
     hide: part
 -   id: status_interval
     label: Status every (s)

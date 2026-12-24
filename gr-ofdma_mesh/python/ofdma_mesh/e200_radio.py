@@ -24,6 +24,14 @@ def hub_addresses(hub_host, base_port, station_id):
     )
 
 
+def loop_delay_range(tx_buffer_size, buffer_size):
+    """How many samples the PHY must search for its own echo with these IIO buffers
+    (mesh_phy's max_echo_delay). The loop delay is up to about 4 TX buffers plus an RX
+    buffer; one more of each is the margin."""
+    tx = int(tx_buffer_size) if int(tx_buffer_size) > 0 else int(buffer_size)
+    return 5 * tx + 2 * int(buffer_size)
+
+
 class e200_radio(gr.hier_block2):
     """ANTSDR E200 (AD9361) front end: input = samples to transmit, output = received samples.
 
@@ -37,7 +45,9 @@ class e200_radio(gr.hier_block2):
         tx_attenuation_db: AD9361 TX attenuation (0 = full power, up to 89.75)
         rx_gain_mode: "manual", "slow_attack", "fast_attack" or "hybrid"
         rx_gain_db: RX gain in manual mode
-        buffer_size: RX IIO buffer size in samples (smaller = less loop delay)
+        buffer_size: RX IIO buffer size in samples. Smaller means less loop delay, but
+            received samples are lost whenever the host is late: on a MacBook 16384 (9 ms)
+            lost 1.2 s of signal per minute, 32768 (17 ms) 0.08 s and 65536 nothing.
         tx_buffer_size: TX IIO buffer size in samples (0 = same as buffer_size). The TX
             side runs dry when the host is late, so it gets the bigger buffer: 32768
             (17 ms) is what WaveLink found free of underflows on the same radios
@@ -57,7 +67,7 @@ class e200_radio(gr.hier_block2):
         tx_attenuation_db=10.0,
         rx_gain_mode="manual",
         rx_gain_db=40.0,
-        buffer_size=16384,
+        buffer_size=32768,
         tx_buffer_size=32768,
         hub_host="127.0.0.1",
         hub_base_port=55500,

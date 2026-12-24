@@ -136,7 +136,7 @@ blocks:
     state: enabled
 - name: ofdma_mesh_e200_radio_0
   id: ofdma_mesh_e200_radio
-  parameters: {affinity: '', alias: '', buffer_size: '16384', comment: '', fc: fc, fs: fs, hub_base_port: base_port,
+  parameters: {affinity: '', alias: '', buffer_size: '32768', comment: '', fc: fc, fs: fs, hub_base_port: base_port,
     hub_host: hub, maxoutbuf: '0', minoutbuf: '0', mode: radio, rf_bandwidth: 2.0e6, rx_gain_db: rx_gain,
     rx_gain_mode: '"manual"', station_id: station_id, tx_attenuation_db: tx_att, tx_buffer_size: '32768',
     uri: uri}
@@ -150,7 +150,7 @@ blocks:
 - name: ofdma_mesh_mesh_phy_0
   id: ofdma_mesh_mesh_phy
   parameters: {affinity: '', alias: '', allow_coordinator: 'True', comment: 'Status every 0.1 s: the MAC
-      runs its timers on it', echo_delay: '-1', fc: fc, half_duplex: 'False', listen_time: '1.0', max_echo_delay: '196608',
+      runs its timers on it', echo_delay: '-1', fc: fc, half_duplex: 'False', listen_time: '1.0', max_echo_delay: '229376',
     maxoutbuf: '0', minoutbuf: '0', station_id: station_id, stats_interval: '0.25', status_interval: '0.1'}
   states:
     bus_sink: false

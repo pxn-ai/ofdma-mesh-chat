@@ -84,7 +84,7 @@ void bind_blocks(py::module& m)
              py::arg("allow_coordinator") = true,
              py::arg("listen_time") = 1.0,
              py::arg("echo_delay") = -1,
-             py::arg("max_echo_delay") = 196608,
+             py::arg("max_echo_delay") = 229376,
              py::arg("status_interval") = 0.5,
              py::arg("fc") = 2.45e9,
              py::arg("stats_interval") = 0.25)
