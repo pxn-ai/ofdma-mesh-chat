@@ -163,7 +163,7 @@ No radio and no GNU Radio needed.
 ### 1. Requirements
 
 - Python 3.10 or newer
-- PySide6 6.8 or newer and pyzmq: `pip install PySide6 pyzmq`
+- PySide6 6.8 or newer, pyzmq and numpy: `python3 -m pip install -r ofdma-chat/requirements.txt`
 - CMake and a C++17 compiler (for the game cores)
 - For the radio: GNU Radio 3.10 (easiest through [RadioConda](https://github.com/ryanvolz/radioconda))
 
@@ -243,6 +243,8 @@ python3 tests/test_engine.py        # sync, groups, files, random storms
 python3 tests/test_calls.py         # voice calls and the jitter buffer
 python3 tests/test_game_cores.py    # C++ cores through ctypes
 python3 tests/test_games.py         # 5-station Ludo and arena with a spectator, with loss
+python3 tests/test_app_files.py     # pictures, shared replays and group colours in the app
+python3 tests/test_requirements.py  # requirements.txt lists all the app imports
 QT_QPA_PLATFORM=offscreen python3 tests/test_app_smoke.py   # every screen; fails on any QML warning
 python3 tests/e2e_fake_air.py       # the real MAC over Fake Air (needs the built module)
 ```
