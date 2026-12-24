@@ -275,6 +275,33 @@ class TestChat(unittest.TestCase):
         self.assertTrue(e[0].file_state(m2["att"]["f"])[1])
         self.assertEqual(m2["att"]["th"], b"\xff\xd8thumb".hex())
 
+    def test_small_files_go_on_the_air_once(self):
+        # they are sent along with the message: whoever hears it keeps them and asks for
+        # nothing. A station that was away asks for the pictures it missed
+        sim = self.start(5)
+        e = sim.engines
+        sim.net.set_radio(4, False)
+        sim.run(12.0)
+        e[3].auto_download = 0  # "never" in the settings: pictures wait for a tap
+        for kind, name in (("image", "cat.jpg"), ("voice", "note.opus"), ("file", "Ludo replay.ofr")):
+            data = os.urandom(20000)
+            before = sim.net.bytes[0]
+            key = e[0].send_file(ALL, data, kind=kind, name=name)[1:]
+            sim.run(8.0)
+            self.assertLess(sim.net.bytes[0] - before, 23000)
+            fid = e[1].store.message(ALL, *key)["att"]["f"]
+            self.assertEqual([x.blob_bytes(fid) == data for x in e[1:4]], [True, True, kind == "file"])
+        # a tiny file can overtake its message
+        tiny = [e[0].send_file(ALL, os.urandom(200), name="%d.ofr" % k)[1:] for k in range(20)]
+        sim.run(1.0)
+        for x in e[1:4]:
+            self.assertTrue(all(x.file_state(x.store.message(ALL, *k)["att"]["f"])[1] for k in tiny))
+        self.assertEqual(e[0].stats["file_requests"], 0)
+        sim.net.set_radio(4, True)
+        sim.run(10.0)
+        got = {m["kind"]: e[4].file_state(m["att"]["f"])[1] for m in e[4].store.messages(ALL) if m["att"]}
+        self.assertEqual(got, {"image": True, "voice": True, "file": False})  # a file waits for a tap
+
     def test_search_drafts_schedule(self):
         sim = self.start(2)
         e = sim.engines
