@@ -1,7 +1,7 @@
 """Matches over the stand-in network: lobbies, AI seats, 5-station Ludo and arena
 matches, a spectator joining mid-match, who gets the arena's snapshots, a player leaving,
-the host leaving, replays (damaged ones too), and the chat invite card.
-Needs the game core library (games/core, or $OFDMA_GAMES_LIB)."""
+the host leaving, finished matches going quiet, replays (damaged ones too), and the chat
+invite card. Needs the game core library (games/core, or $OFDMA_GAMES_LIB)."""
 
 import itertools
 import os
@@ -319,6 +319,74 @@ class TestGames(unittest.TestCase):
             self.assertEqual(heard(1.0), (0, set()))
             c = gms[0].joined[mid]
             self.assertEqual(c.latest.hash(), gms[0].hosting[mid].core.hash())  # the host's own view goes on
+        finally:
+            sim.close()
+
+    def test_finished_matches_go_quiet(self):
+        sim, gms = setup(n=4, seed=8)
+        try:
+            mid = gms[0].host("ludo", players=2, cid=ALL)
+            seen(sim, gms, mid)
+            gms[0].set_ai_seat(mid, 1)
+            gms[1].watch(mid)
+            gms[2].watch(mid)
+            sim.run(0.5)
+            self.assertTrue(gms[0].start(mid))
+            sim.run(5.0)
+            sim.net.set_radio(3, False)  # this station misses the end
+            result = {"winners": [1], "ranks": {"1": 1}}
+            gms[0].hosting[mid].finish(result)
+            sim.run(20.0)
+            sim.net.set_radio(3, True)
+            sim.run(5.0)
+            for g in gms:
+                self.assertEqual((g.matches[mid].state, g.matches[mid].result), ("ended", result))
+            gms[0].leave(mid)
+            gms[2].leave(mid)
+            sim.run(protocol.ANN_ENDED)
+            # from here on the match costs no air time, also while station 1 still has it open
+            sent = [on_air(e) for e in sim.engines]
+            sim.dt = 0.1
+            sim.run(300.0)
+            self.assertEqual([[g for _, g in x if g in ("ann", "here")] for x in sent], [[]] * 4)
+            self.assertIn(mid, gms[2].matches)
+            self.assertIn(mid, gms[0].hosting)
+            gms[3].watch(mid)  # opening it late still shows the board
+            sim.run(1.0)
+            self.assertEqual(gms[3].joined[mid].core.hash(), gms[0].hosting[mid].core.hash())
+            gms[3].leave(mid)
+            sim.run(protocol.LIST_ENDED)
+            for i in (0, 2, 3):  # off the lists, but a chat card can still tell that it is over
+                self.assertNotIn(mid, gms[i].matches)
+                self.assertIn(mid, gms[i].over)
+            self.assertNotIn(mid, gms[0].hosting)
+            self.assertIn(mid, gms[1].matches)
+            # its replay can still be shared, and the file plays back to the same board
+            key = gms[0].share_replay(ALL, mid)
+            there = sim.engines[2]
+            self.assertTrue(sim.run_until(lambda: there.store.message(*key) and there.blob_bytes(
+                there.store.message(*key)["att"]["f"]), 30))
+            att = there.store.message(*key)["att"]
+            self.assertEqual((att["mi"], att["nm"]), (protocol.REPLAY_MIME, "Ludo replay.ofr"))
+            boards = [g.hash() for g in protocol.Replay(there.blob_bytes(att["f"])).ludo()]
+            self.assertEqual(boards[-1], gms[1].joined[mid].core.hash())
+        finally:
+            sim.close()
+
+    def test_host_closes_a_lobby(self):
+        sim, gms = setup(n=2, seed=9)
+        try:
+            for game in protocol.GAMES:
+                mid = gms[0].host(game)
+                seen(sim, gms, mid)
+                gms[1].join(mid, 1)
+                sim.run(0.5)
+                gms[0].hosting[mid].finish({"why": "host left"})
+                gms[0].leave(mid)
+                sim.run(0.5)
+                info = gms[1].matches[mid]
+                self.assertEqual((info.state, info.result), ("ended", {"why": "host left"}))
+                self.assertEqual(gms[0].replays, {})  # it never started: nothing to play again
         finally:
             sim.close()
 

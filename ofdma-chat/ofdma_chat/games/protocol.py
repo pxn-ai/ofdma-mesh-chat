@@ -9,7 +9,8 @@ the stations in the match: a far one that is not part of it must not slow them d
 
 Records go on port 5 in the chat wire format, each {"k": "g", "g": kind, "m": match}:
 
-    ann    host, unreliable every 2 s: game, state, seats, options, viewers
+    ann    host, unreliable every 2 s until a minute after the end: game, state,
+           seats, options, viewers
     join   anyone to host: take a seat (s >= 0) or watch (s = -1)
     leave  anyone to host
     rdy    player to host: ready or not
@@ -44,6 +45,8 @@ from . import cores
 PORT_GAME = 5
 ANN_EVERY = 2.0
 GONE_AFTER = 10.0  # no word from a host this long: the match is gone
+ANN_ENDED = 60.0  # a finished match is announced this much longer, for whoever missed the end
+LIST_ENDED = 600.0  # and leaves the lists this long after its last announcement
 HERE_EVERY = 4.0
 VIEWER_TIMEOUT = 10.0
 AI_DELAY = 0.7  # Ludo AI thinks this long
@@ -120,6 +123,7 @@ class Host:
         self.history = collections.OrderedDict()  # tick -> Arena
         self.last_full = -FULL_EVERY
         self.result = None
+        self.ended_at = None
         self.ver = 1  # lobby version: seat tables and options can arrive out of order
         self.left = set()  # seats whose player left mid-match (AI plays on)
 
@@ -374,11 +378,13 @@ class Host:
     def finish(self, result):
         self.state = "ended"
         self.result = result
+        self.ended_at = self.mgr.clock()
         end = _rec("end", self.id, res=result)
-        if self.game == "arena":
+        if self.game == "arena" and self.core is not None:
             end["d"] = cores.snap_encode(self.core)  # the final board, which every station must see
         self.mgr.broadcast(end, reliable=True)
-        self.mgr.save_replay(self)
+        if self.core is not None:  # a lobby closed before the start has nothing to replay
+            self.mgr.save_replay(self)
         self.announce(reliable=True)
 
     def tick(self, now):
@@ -387,7 +393,7 @@ class Host:
                 self.ludo_tick(now)
             else:
                 self.arena_tick(now)
-        if now >= self.next_ann:
+        if now >= self.next_ann and (self.state != "ended" or now - self.ended_at < ANN_ENDED):
             self.announce()
 
 
@@ -648,7 +654,8 @@ class Client:
     def tick(self, now):
         if self.info.game == "arena" and self.info.state == "playing":
             self.send_input()
-        if self.watching and now >= self.next_here and self.info.host_station is not None:
+        if (self.watching and self.info.state != "ended" and now >= self.next_here
+                and self.info.host_station is not None):
             self.next_here = now + HERE_EVERY
             if self.info.host_station != self.mgr.engine.station:
                 self.mgr.send(self.info.host_station, _rec("here", self.id, i=self.mgr.engine.iid),
@@ -676,6 +683,7 @@ class GameManager:
         self.matches = {}  # id -> MatchInfo
         self.hosting = {}  # id -> Host
         self.joined = {}  # id -> Client
+        self.over = collections.deque(maxlen=500)  # finished matches no longer in the list (chat cards ask)
         self.replays = {}  # id -> bytes
         self.replay_dir = replay_dir
         self.listeners = []
@@ -935,14 +943,14 @@ class GameManager:
         for c in list(self.joined.values()):
             c.tick(now)
         for mid, info in list(self.matches.items()):
-            if mid in self.hosting:
-                continue
-            if info.state != "ended" and now - info.seen > GONE_AFTER:
+            if info.state != "ended" and now - info.seen > GONE_AFTER and mid not in self.hosting:
                 info.state = "ended"
                 info.result = info.result or {"why": "host left"}
                 self.notify("ended", mid)
-            if info.state == "ended" and now - info.seen > 600 and mid not in self.joined:
+            if info.state == "ended" and now - info.seen > LIST_ENDED and mid not in self.joined:
                 del self.matches[mid]
+                self.hosting.pop(mid, None)
+                self.over.append(mid)
                 self.notify("matches", mid)
 
 

@@ -32,7 +32,7 @@ MessagePack, same envelope style as the chat wire format. `g` names the record k
 
 | Kind | Delivery | From | Content |
 |---|---|---|---|
-| `ann` | unreliable, every 2 s | host | match announcement: game, state (lobby, playing, ended), seats, viewers |
+| `ann` | unreliable, every 2 s until a minute after the end | host | match announcement: game, state (lobby, playing, ended), seats, viewers |
 | `join` / `leave` | reliable | anyone | take a seat or watch; leave |
 | `seat` | reliable | host | the seat table: who sits where, AI seats, ready flags |
 | `rdy` | reliable | player | ready check |
@@ -100,7 +100,7 @@ Arena inputs and snapshots use `rt_mcs_backoff` like voice, and the MAC's schedu
 - Ludo house rules built: enter on a one, safe stars, team play, move timer, capture bonus, three sixes forfeit, exact finish, blockades, bonus six, home bonus.
 - Every record carries the sender's chat id `i`. A host may not yet know a new station's id from its presence beacon, and a join must not wait for it.
 - The host numbers its seat tables and option sets (`sv`). Reliable records can arrive out of order, so receivers drop an older table.
-- `ann` goes out reliably when a match is made, starts and ends, and unreliably every 2 s in between.
+- `ann` goes out reliably when a match is made, starts and ends, and unreliably every 2 s in between and for a minute after the end. Ended matches leave the list after 10 minutes, unless their room is open.
 - Arena snapshots are addressed to the stations of the seated people and of the watchers heard from lately, not to everyone. Sent to everyone, they went at the speed of the weakest station in range: one weak bystander took the match from 30 pictures a second to between 0 and 4 (measured over Fake Air), and it now stays at 20.
 - Arena snapshots: a full snapshot every 30 ticks (1 s), deltas against the oldest baseline any viewer acknowledged in the last second. The codec moves the baseline forward by straight-line flight before diffing, then codes changed 32-bit words as zig-zag varints with a word mask. No zlib.
 - Lag compensation: each input carries how many ticks the player is behind the host (0 to 9, so up to 300 ms), and new shots catch up that far.

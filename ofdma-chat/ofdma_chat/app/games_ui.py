@@ -224,7 +224,10 @@ class GameHub(QObject):
         """For the chat card: what the match is doing now."""
         info = self.gm.matches.get(mid)
         if info is None:
-            return {"known": False, "state": "", "status": "Looking for the match…", "open": False, "inside": False}
+            over = mid in self.gm.over
+            return {"known": over, "state": "ended" if over else "",
+                    "status": "Finished" if over else "Looking for the match…",
+                    "open": False, "inside": False, "hasReplay": mid in self.gm.replays}
         d = info.as_dict()
         filled = sum(1 for s in d["seats"] if s[0] is not None or s[1])
         return {"known": True, "state": d["state"], "status": self._status_text(d),
