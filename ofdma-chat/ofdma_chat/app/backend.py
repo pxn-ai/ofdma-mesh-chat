@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import time
+import zlib
 
 from PySide6.QtCore import (QObject, Signal, Slot, Property, QTimer, QUrl, QBuffer, QByteArray,
                             QIODevice, Qt, QSize)
@@ -320,7 +321,7 @@ class Backend(QObject):
             b = e.store.blob(icon[2:])
             avatar = file_url(b["path"]) if b and b["complete"] else ""
             icon = ""
-        return title, util.color_index(abs(hash(cid)) % 1000003), avatar, False, icon or util.initials(title)
+        return title, util.color_index(zlib.crc32(cid.encode())), avatar, False, icon or util.initials(title)
 
     def att_info(self, m):
         a = m["att"] or {}

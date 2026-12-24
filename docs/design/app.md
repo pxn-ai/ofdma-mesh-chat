@@ -36,6 +36,7 @@ Avatar, Badge, CallScreen, Composer, EmojiPicker, ReactionPicker, PollDialog, Im
 
 - `tests/test_app_smoke.py` starts the app offscreen, drives it with a script and checks pages and actions (51 s on the Mac).
 - `--script` lets tests click and type through the app (steps run on precise timers).
+- `tests/test_app_files.py` checks pictures (turned photos, see-through PNGs), shared replays and group colours through the backend, without a window; `tests/test_requirements.py` checks that `requirements.txt` lists every package the app imports.
 - `tests/test_radio.py` checks the stats view; `tests/radio_screens.py` takes the stats screenshots over Fake Air.
 
 ## Game Hub (Step 3)

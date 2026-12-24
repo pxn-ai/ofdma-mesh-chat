@@ -1,5 +1,5 @@
 """Pictures and replays in the app, without its window: photos the right way up, see-through
-pictures, and playing a replay that someone shared."""
+pictures, playing a replay someone shared, and a group's colour."""
 
 import os
 import struct
@@ -180,6 +180,13 @@ class AppFiles(unittest.TestCase):
             self.assertEqual(self.toasts, ["Replay not found"])
         finally:
             hub.close()
+
+    def test_a_group_keeps_its_colour(self):
+        # Python's own hash() differs at every start, so the expected colours are written out
+        for cid, color in (("g:1234567:1", 0), ("g:1234567:2", 9), ("g:7654321:1", 4)):
+            ch = {"id": cid, "title": "Radio club", "icon": ""}
+            self.assertEqual(self.b.chat_identity(ch)[1], color)
+
 
 if __name__ == "__main__":
     unittest.main()
