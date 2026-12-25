@@ -53,3 +53,7 @@ add_test(NAME ofdma_mesh_qa_slip_watch
          COMMAND ${PYTHON_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/qa_slip_watch.py)
 set_tests_properties(ofdma_mesh_qa_slip_watch PROPERTIES TIMEOUT 120)
 
+# IIO buffer sizes -> how far the PHY searches for its own echo; the same defaults everywhere
+add_test(NAME ofdma_mesh_qa_buffers
+         COMMAND ${PYTHON_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/qa_buffers.py)
+set_tests_properties(ofdma_mesh_qa_buffers PROPERTIES TIMEOUT 120)

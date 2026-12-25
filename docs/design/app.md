@@ -22,6 +22,12 @@ Onboarding, ChatList, ChatView, ChatSettings, ContactInfo, GroupInfo, NewGroup, 
 
 Avatar, Badge, CallScreen, Composer, EmojiPicker, ReactionPicker, PollDialog, ImageViewer, MessageDelegate, MeshGraph, the radio plots (Scope, Constellation, SpectrumPlot, BandSnr, ChannelBars), ColorPicker, Effects, menus, buttons and fields.
 
+## Pictures
+
+- Photos are turned the right way up (their EXIF note), made at most 1600 pixels wide or high and sent as JPEG.
+- Pictures with see-through parts are sent as PNG up to 1 MB, else as JPEG on white. The app shows PNGs on a mid grey, so dark and light lines are both visible in every theme.
+- The small preview inside the message and people's own pictures are JPEGs on white.
+
 ## Themes
 
 8 built in: Daylight, Aurora, Sunset, Ocean, Terminal, Rose, Mono, Midnight, plus the theme editor for custom ones.
@@ -30,8 +36,9 @@ Avatar, Badge, CallScreen, Composer, EmojiPicker, ReactionPicker, PollDialog, Im
 
 - `tests/test_app_smoke.py` starts the app offscreen, drives it with a script and checks pages and actions (51 s on the Mac).
 - `--script` lets tests click and type through the app (steps run on precise timers).
+- `tests/test_app_files.py` checks pictures (turned photos, see-through PNGs), shared replays and group colours through the backend, without a window; `tests/test_requirements.py` checks that `requirements.txt` lists every package the app imports.
 - `tests/test_radio.py` checks the stats view; `tests/radio_screens.py` takes the stats screenshots over Fake Air.
 
-## Game Hub hooks (Step 3)
+## Game Hub (Step 3)
 
-The Game Hub will be a new page and a chat card type (invite and Watch live), using the same theme tokens and sound packs. See game-hub.md.
+The Game Hub is a page, a full-window room and a chat card type (invite and Watch live), using the same theme tokens and sound packs. See game-hub.md.

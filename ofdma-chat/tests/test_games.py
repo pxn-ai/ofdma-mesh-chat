@@ -1,15 +1,19 @@
 """Matches over the stand-in network: lobbies, AI seats, 5-station Ludo and arena
-matches, a spectator joining mid-match, a player leaving, the host leaving, replays,
-and the chat invite card. Needs the game core library (games/core, or $OFDMA_GAMES_LIB)."""
+matches, a spectator joining mid-match, who gets the arena's snapshots, a player leaving,
+the host leaving, finished matches going quiet, replays (damaged ones too), and the chat
+invite card. Needs the game core library (games/core, or $OFDMA_GAMES_LIB)."""
 
+import itertools
 import os
 import random
 import sys
 import unittest
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from harness import Sim, ALL  # noqa: E402
+from ofdma_chat import wire  # noqa: E402
 from ofdma_chat.games import cores  # noqa: E402
 
 if cores.available():
@@ -47,6 +51,18 @@ def ludo_driver(gms, rng):
 def seen(sim, gms, mid):
     """Wait until every station has heard the match announced."""
     assert sim.run_until(lambda: all(mid in g.matches for g in gms), 10)
+
+
+def on_air(engine):
+    """What an engine sends from now on: (destinations, kind) of every record."""
+    out, send = [], engine.tr.send
+
+    def spy(dest, data, **kw):
+        dests = dest if dest == "all" else {dest} if isinstance(dest, int) else set(dest)
+        out.extend((dests, r.get("g") or r.get("k")) for r in wire.decode(data))
+        return send(dest, data, **kw)
+    engine.tr.send = spy
+    return out
 
 
 def run_with(sim, fn, cond, limit):
@@ -253,6 +269,181 @@ class TestGames(unittest.TestCase):
             check_knockouts(self, gms, mid, rep, spectator=4)
         finally:
             sim.close()
+
+    def test_arena_snapshots_go_only_to_the_match(self):
+        # the MAC sends at the speed of the weakest station addressed, so a station that is
+        # not in the match must not be addressed: 0 hosts, 1 plays, 2 watches
+        sim, gms = setup(seed=3)
+        try:
+            mid = gms[0].host("arena", players=3, countdown_s=60)  # nobody is out before the test is over
+            seen(sim, gms, mid)
+            sim.engines[0].station_of.clear()  # the host need not know them from their presence
+            sent = on_air(sim.engines[0])
+
+            def heard(seconds):
+                del sent[:]
+                sim.run(seconds)
+                dests = [d for d, g in sent if g == "snap"]
+                return len(dests) / seconds, set().union(*dests) if dests else set()
+
+            gms[1].join(mid, 1)
+            gms[2].watch(mid)
+            gms[0].set_ai_seat(mid, 2)
+            sim.run(0.5)
+            gms[1].ready(mid)
+            sim.run(0.5)
+            self.assertTrue(gms[0].start(mid))
+            rate, to = heard(3.0)
+            self.assertEqual(to, {1, 2})
+            self.assertGreater(rate, 28)
+            for i in (3, 4):
+                self.assertEqual(gms[i].stats["got_snap"], 0)
+                self.assertEqual(gms[i].matches[mid].state, "playing")  # it still knows of the match
+            # a spectator comes in and another one goes
+            gms[3].watch(mid)
+            gms[2].leave(mid)
+            sim.run(0.5)
+            self.assertEqual(heard(1.0)[1], {1, 3})
+            self.assertTrue(gms[3].joined[mid].in_sync_with(gms[0].hosting[mid]))
+            # its "here" gets lost: the acknowledgements show that it still watches
+            gms[3].joined[mid].next_here = sim.clock.t + 1000
+            sim.run(protocol.VIEWER_TIMEOUT + 1)
+            self.assertEqual(heard(1.0)[1], {1, 3})
+            # its app stops: no more snapshots for it once it has been silent for a while
+            gms[3].joined.pop(mid)
+            sim.run(protocol.VIEWER_TIMEOUT + 1)
+            self.assertEqual(heard(1.0)[1], {1})
+            # the last player goes, the computer plays on: nothing to send
+            gms[1].leave(mid)
+            sim.run(0.5)
+            self.assertEqual(heard(1.0), (0, set()))
+            c = gms[0].joined[mid]
+            self.assertEqual(c.latest.hash(), gms[0].hosting[mid].core.hash())  # the host's own view goes on
+        finally:
+            sim.close()
+
+    def test_finished_matches_go_quiet(self):
+        sim, gms = setup(n=4, seed=8)
+        try:
+            mid = gms[0].host("ludo", players=2, cid=ALL)
+            seen(sim, gms, mid)
+            gms[0].set_ai_seat(mid, 1)
+            gms[1].watch(mid)
+            gms[2].watch(mid)
+            sim.run(0.5)
+            self.assertTrue(gms[0].start(mid))
+            sim.run(5.0)
+            sim.net.set_radio(3, False)  # this station misses the end
+            result = {"winners": [1], "ranks": {"1": 1}}
+            gms[0].hosting[mid].finish(result)
+            sim.run(20.0)
+            sim.net.set_radio(3, True)
+            sim.run(5.0)
+            for g in gms:
+                self.assertEqual((g.matches[mid].state, g.matches[mid].result), ("ended", result))
+            gms[0].leave(mid)
+            gms[2].leave(mid)
+            sim.run(protocol.ANN_ENDED)
+            # from here on the match costs no air time, also while station 1 still has it open
+            sent = [on_air(e) for e in sim.engines]
+            sim.dt = 0.1
+            sim.run(300.0)
+            self.assertEqual([[g for _, g in x if g in ("ann", "here")] for x in sent], [[]] * 4)
+            self.assertIn(mid, gms[2].matches)
+            self.assertIn(mid, gms[0].hosting)
+            gms[3].watch(mid)  # opening it late still shows the board
+            sim.run(1.0)
+            self.assertEqual(gms[3].joined[mid].core.hash(), gms[0].hosting[mid].core.hash())
+            gms[3].leave(mid)
+            sim.run(protocol.LIST_ENDED)
+            for i in (0, 2, 3):  # off the lists, but a chat card can still tell that it is over
+                self.assertNotIn(mid, gms[i].matches)
+                self.assertIn(mid, gms[i].over)
+            self.assertNotIn(mid, gms[0].hosting)
+            self.assertIn(mid, gms[1].matches)
+            # its replay can still be shared, and the file plays back to the same board
+            key = gms[0].share_replay(ALL, mid)
+            there = sim.engines[2]
+            self.assertTrue(sim.run_until(lambda: there.store.message(*key) and there.blob_bytes(
+                there.store.message(*key)["att"]["f"]), 30))
+            att = there.store.message(*key)["att"]
+            self.assertEqual((att["mi"], att["nm"]), (protocol.REPLAY_MIME, "Ludo replay.ofr"))
+            boards = [g.hash() for g in protocol.Replay(there.blob_bytes(att["f"])).ludo()]
+            self.assertEqual(boards[-1], gms[1].joined[mid].core.hash())
+        finally:
+            sim.close()
+
+    def test_host_closes_a_lobby(self):
+        sim, gms = setup(n=2, seed=9)
+        try:
+            for game in protocol.GAMES:
+                mid = gms[0].host(game)
+                seen(sim, gms, mid)
+                gms[1].join(mid, 1)
+                sim.run(0.5)
+                gms[0].hosting[mid].finish({"why": "host left"})
+                gms[0].leave(mid)
+                sim.run(0.5)
+                info = gms[1].matches[mid]
+                self.assertEqual((info.state, info.result), ("ended", {"why": "host left"}))
+                self.assertEqual(gms[0].replays, {})  # it never started: nothing to play again
+        finally:
+            sim.close()
+
+    def test_damaged_replays(self):
+        # a replay can come from another station: whatever is in the file, it either plays
+        # or raises ValueError
+        rng = random.Random(12)
+        opts = {"ludo": cores.options_dict(cores.ludo_options()), "arena": cores.options_dict(cores.arena_options())}
+        packed = [cores.pack_input(rng.randint(-127, 127), rng.randint(-127, 127), True) for _ in range(5 * 400)]
+        flat = b"".join((p & 0xFFFFFFFF).to_bytes(4, "little") for p in packed)
+        good = {"ludo": {"v": 1, "gm": "ludo", "nm": "Ludo", "seats": [[7, False, True], [None, True, True]],
+                         "opt": opts["ludo"], "seed": 0, "log": [[6, -1], [0, 0], [3, -1], [0, 0]]},
+                "arena": {"v": 1, "gm": "arena", "nm": "Arena", "seats": [[7, False, True], [None, True, True]],
+                          "opt": opts["arena"], "seed": 5, "in": zlib.compress(flat)}}
+
+        def play(rep, most=10 ** 6):
+            data = rep if isinstance(rep, bytes) else b"OFR1" + wire.packb(rep)
+            r = protocol.Replay(data)
+            return sum(1 for _ in itertools.islice(getattr(r, r.game)(), most))
+
+        self.assertEqual((play(good["ludo"]), play(good["arena"])), (5, 401))
+        bomb = zlib.compress(bytes(protocol.REPLAY_INPUTS_MAX + 20), 9)
+        self.assertLess(len(bomb), 40000)
+        bad = [("ludo", "gm", "chess"), ("ludo", "gm", ["ludo"]), ("ludo", "seats", [[7, False, True]]),
+               ("ludo", "seats", [[7, False, True]] * 5), ("ludo", "seats", [7, 8]), ("ludo", "seats", 3),
+               ("ludo", "seats", [[-1, False, True]] * 2), ("ludo", "seats", [[1 << 63, False, True]] * 2),
+               ("ludo", "opt", {"cheat": 1}), ("ludo", "opt", {"__class__": 1}), ("ludo", "opt", []),
+               ("ludo", "log", [[7, -1]]), ("ludo", "log", [[6, -1], [0, 9]]), ("ludo", "log", [[6, -1], [6, -1]]),
+               ("ludo", "log", [["x", "y"]]), ("ludo", "log", [[float("inf"), 0]]), ("ludo", "log", None),
+               ("arena", "opt", {"players": 2, "rockets": 9}), ("arena", "seed", "x"), ("arena", "in", 1 << 40),
+               ("arena", "in", b"junk"), ("arena", "in", good["arena"]["in"][:-9]), ("arena", "in", bomb),
+               ("arena", "in", zlib.compress(flat[:-3]))]
+        for game, key, value in bad:
+            with self.subTest(game=game, key=key, value=repr(value)[:40]), self.assertRaises(ValueError):
+                play(dict(good[game], **{key: value}))
+        for data in (b"", b"OFR1", b"PK\x03\x04" + bytes(50), b"OFR1" + wire.packb([1, 2])):
+            self.assertRaises(ValueError, play, data)
+        # damage at random: bytes of the file, then values that still make a readable file
+        played = 0
+        for k in range(1200):
+            game = protocol.GAMES[k % 2]
+            data = dict(good[game], opt=dict(good[game]["opt"]))
+            if k < 400:
+                data = bytearray(b"OFR1" + wire.packb(data))
+                for _ in range(rng.randint(1, 4)):
+                    data[rng.randrange(len(data))] = rng.randrange(256)
+                data = bytes(data)
+            else:
+                for name in rng.sample(sorted(data["opt"]), 2):
+                    data["opt"][name] = rng.choice((-(1 << 31), -7, -1, 0, 1, 2, 60, 1000, (1 << 31) - 1, 1 << 40))
+                data["log"] = [[rng.choice((0, 0, 1, 5, 6)), rng.randint(-1, 3)] for _ in range(30)]
+                data["in"] = zlib.compress(rng.randbytes(20 * 200))
+            try:
+                played += play(data, 200) > 1
+            except ValueError:
+                pass
+        self.assertGreater(played, 300)
 
     def test_host_watches_its_own_match(self):
         # a station hosts a match, lets the computer play every seat (its own too) and

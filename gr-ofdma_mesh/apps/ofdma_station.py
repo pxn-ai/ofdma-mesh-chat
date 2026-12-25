@@ -250,7 +250,7 @@ def mac_line(st, rep, prev):
     )
 
 
-def main(argv=None):
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--id", type=int, required=True, help="station id 0..4 (also its sub-band)")
     ap.add_argument("--radio", choices=("real", "fake"), default="fake")
@@ -262,7 +262,8 @@ def main(argv=None):
     ap.add_argument("--rx-gain-mode", default="manual")
     ap.add_argument("--tx-buffer", type=int, default=32768,
                     help="TX IIO buffer samples (real radio); bigger = fewer underflows, longer loop delay")
-    ap.add_argument("--rx-buffer", type=int, default=16384, help="RX IIO buffer samples (real radio)")
+    ap.add_argument("--rx-buffer", type=int, default=32768,
+                    help="RX IIO buffer samples (real radio); bigger = less signal lost on a busy computer")
     ap.add_argument("--buffer", type=int, default=0,
                     help="set both IIO buffers to this many samples (the old single setting)")
     ap.add_argument("--no-slip-watch", dest="slip_watch", action="store_false",
@@ -275,7 +276,7 @@ def main(argv=None):
     ap.add_argument("--never-coordinator", action="store_true")
     ap.add_argument("--listen", type=float, default=1.0, help="seconds to listen before coordinating")
     ap.add_argument("--echo-delay", type=int, default=-1, help="known loop delay (-1 = measure)")
-    ap.add_argument("--max-echo-delay", type=int, default=196608,
+    ap.add_argument("--max-echo-delay", type=int, default=229376,
                     help="loop delay search range in samples (raised to fit big IIO buffers)")
     ap.add_argument("--ldpc-iterations", type=int, default=20)
     ap.add_argument("--link-test", action="store_true", help="send numbered test blocks")
@@ -304,12 +305,16 @@ def main(argv=None):
     if args.buffer > 0:
         args.tx_buffer = args.rx_buffer = args.buffer
     if args.radio == "real":
-        # the loop delay is about 4 TX buffers plus an RX buffer; the search must reach it
-        need = 5 * args.tx_buffer + 2 * args.rx_buffer
+        need = ofdma_mesh.loop_delay_range(args.tx_buffer, args.rx_buffer)
         if need > args.max_echo_delay:
             print("[station %d] IIO buffers TX %d RX %d: loop delay search raised to %d samples"
                   % (args.id, args.tx_buffer, args.rx_buffer, need), flush=True)
             args.max_echo_delay = need
+    return args
+
+
+def main(argv=None):
+    args = parse_args(argv)
     if not args.gr_log:
         gr.logging().set_default_level(gr.log_levels.warn)
 

@@ -31,14 +31,13 @@ using cd = std::complex<double>;
 
 namespace {
 
-constexpr int RING_BITS = 18;
-constexpr int64_t RING = int64_t(1) << RING_BITS;
-constexpr int64_t RING_MASK = RING - 1;
+constexpr int64_t RING_MIN = int64_t(1) << 18; // shortest history of samples (136 ms)
 constexpr int TXF_BITS = 16;
 constexpr int64_t TXF = int64_t(1) << TXF_BITS;
 constexpr int64_t TXF_MASK = TXF - 1;
 constexpr int GEN_LEAD = 960;      // build a TX frame this many samples before it starts
 constexpr int CAL_SEG = 16384;     // TX segment used for loop delay calibration
+constexpr int MAX_ECHO_DELAY = 1 << 22; // widest loop delay search (2.2 s)
 constexpr int TRACK_W = 12;        // sync tracking search half-width
 constexpr double SC_THRESH = 0.3;  // Schmidl-Cox metric threshold (about 1 dB wideband SNR)
 constexpr double DETECT_RHO = 0.3; // normalized correlation to accept a sync symbol
@@ -318,6 +317,7 @@ struct phy_core::impl {
 
     // sample rings
     std::vector<cf> rx_ring, txh_ring, txf_ring;
+    int64_t ring_len = RING_MIN, ring_mask = RING_MIN - 1; // of rx_ring and txh_ring
     // own-echo image canceller
     echo_image_canceller wl;
     int wl_D = -1;
@@ -487,8 +487,17 @@ struct phy_core::impl {
                     nr_tb_params(data_tbs[m], mi.r1024 / 1024.0, N_DATA_RE * mi.qm, mi.qm, 0);
             }
         }
-        rx_ring.assign(RING, cf(0, 0));
-        txh_ring.assign(RING, cf(0, 0));
+        const int reach = std::max(cfg.max_echo_delay, cfg.echo_delay);
+        if (cfg.max_echo_delay < 0 || reach > MAX_ECHO_DELAY)
+            throw std::invalid_argument("phy_core: the loop delay can be searched up to " +
+                                        std::to_string(MAX_ECHO_DELAY) + " samples, not " +
+                                        std::to_string(cfg.max_echo_delay < 0 ? cfg.max_echo_delay : reach));
+        // a measurement looks back over the whole search range and one TX segment
+        while (ring_len < CAL_SEG + (int64_t)reach + 1)
+            ring_len <<= 1;
+        ring_mask = ring_len - 1;
+        rx_ring.assign(ring_len, cf(0, 0));
+        txh_ring.assign(ring_len, cf(0, 0));
         txf_ring.assign(TXF, cf(0, 0));
         grid.assign((size_t)N_SYM * FFT, cf(0, 0));
         psd_acc.assign(FFT, 0.0);
@@ -504,8 +513,8 @@ struct phy_core::impl {
     }
 
     // ------------------------------------------------------------------ utils
-    cf rx(int64_t i) const { return rx_ring[i & RING_MASK]; }
-    cf txh(int64_t i) const { return txh_ring[i & RING_MASK]; }
+    cf rx(int64_t i) const { return rx_ring[i & ring_mask]; }
+    cf txh(int64_t i) const { return txh_ring[i & ring_mask]; }
 
     void log(const char* fmt, ...) __attribute__((format(printf, 2, 3)))
     {
@@ -1047,7 +1056,7 @@ struct phy_core::impl {
     void process_symbol()
     {
         const int64_t base = std::llround(rx_start);
-        if (base < n_abs - RING / 2) {
+        if (base < n_abs - ring_len / 2) {
             // fell too far behind (should not happen); skip the frame
             log("receive pointer fell behind, skipping a frame");
             advance_frame();
@@ -2005,13 +2014,13 @@ struct phy_core::impl {
     {
         for (int k = 0; k < n; k++) {
             const int64_t i = n_abs;
-            rx_ring[i & RING_MASK] = enabled ? cancel_image(i, in[k]) : cf(0, 0);
+            rx_ring[i & ring_mask] = enabled ? cancel_image(i, in[k]) : cf(0, 0);
             cf t = txf_ring[i & TXF_MASK];
             txf_ring[i & TXF_MASK] = cf(0, 0);
             if (!enabled)
                 t = cf(0, 0);
             out[k] = t;
-            txh_ring[i & RING_MASK] = t;
+            txh_ring[i & ring_mask] = t;
             n_abs++;
             if (!enabled)
                 continue;

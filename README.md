@@ -163,7 +163,7 @@ No radio and no GNU Radio needed.
 ### 1. Requirements
 
 - Python 3.10 or newer
-- PySide6 6.8 or newer and pyzmq: `pip install PySide6 pyzmq`
+- PySide6 6.8 or newer, pyzmq and numpy: `python3 -m pip install -r ofdma-chat/requirements.txt`
 - CMake and a C++17 compiler (for the game cores)
 - For the radio: GNU Radio 3.10 (easiest through [RadioConda](https://github.com/ryanvolz/radioconda))
 
@@ -224,11 +224,13 @@ python3 -m ofdma_chat.app.main --station 0          # on each computer, with its
 
 A suggested start: radios a few metres apart, TX attenuation 10 dB, RX gain 40 dB. Every station
 should print `synced to 0` and hear the others well above 10 dB. Keep the default IIO buffers
-(TX 32768, RX 16384; `--tx-buffer`, `--rx-buffer`), keep laptops on mains power, and add
-`--realtime` where the OS allows it. The station watches the radio's own underflow and overflow
-flags and re-measures its timing at once when samples are lost (`--no-slip-watch` turns that off).
-At very close range (under a metre) try RX gain 30 dB and TX attenuation 20 dB. The on-air test
-on real E200s is still to do; see [`gr-ofdma_mesh/README.md`](gr-ofdma_mesh/README.md).
+(32768 samples each way), keep laptops on mains power, and add `--realtime` where the OS allows
+it. The station watches the radio's own underflow and overflow flags and re-measures its timing
+at once when samples are lost (`--no-slip-watch` turns that off). If the log keeps showing
+`radio RX overflow`, `--rx-buffer 65536` loses less for 17 ms more delay. At very close range
+(under a metre) try RX gain 30 dB and TX attenuation 20 dB. Two E200s have run on air so far;
+see [`gr-ofdma_mesh/README.md`](gr-ofdma_mesh/README.md) and
+[`docs/PROGRESS.md`](docs/PROGRESS.md).
 
 ---
 
@@ -241,6 +243,8 @@ python3 tests/test_engine.py        # sync, groups, files, random storms
 python3 tests/test_calls.py         # voice calls and the jitter buffer
 python3 tests/test_game_cores.py    # C++ cores through ctypes
 python3 tests/test_games.py         # 5-station Ludo and arena with a spectator, with loss
+python3 tests/test_app_files.py     # pictures, shared replays and group colours in the app
+python3 tests/test_requirements.py  # requirements.txt lists all the app imports
 QT_QPA_PLATFORM=offscreen python3 tests/test_app_smoke.py   # every screen; fails on any QML warning
 python3 tests/e2e_fake_air.py       # the real MAC over Fake Air (needs the built module)
 ```
@@ -294,9 +298,9 @@ All measured in simulation (Fake Air) on Linux and macOS. Details in [`docs/PROG
 
 | Step | Status |
 |---|---|
-| 1. Modem, MAC and Fake Air | ✅ Done in simulation · ⏳ on-air test on real E200s |
+| 1. Modem, MAC and Fake Air | ✅ Done in simulation, first runs on two E200s · ⏳ on-air test with more |
 | 2. Chat app with calls and files | ✅ Done · ⏳ group calls |
-| 3. Game Hub with Ludo and arena battle | ✅ Built and tested on simulated stations · ⏳ Fake Air and radio runs |
+| 3. Game Hub with Ludo and arena battle | ✅ Built, tested on simulated stations and over Fake Air · ⏳ radio runs |
 | 4. Customisation, hardening, packaging | ⏳ Not started (themes and a theme editor already exist) |
 
 Not built yet: group calls, chat folders and end-to-end encryption.

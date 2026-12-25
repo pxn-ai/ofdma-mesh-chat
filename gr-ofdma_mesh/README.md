@@ -53,9 +53,10 @@ cd gr-ofdma_mesh
 ```
 
 `build.sh` configures, builds and installs the module into the RadioConda
-environment, then runs the tests. All eight test suites should pass (codec,
-PHY with 3 to 5 stations including half duplex, failover, merge and rejoin,
-the MAC with random storms, and the MAC's radio stats). Restart GNU Radio Companion afterwards; the
+environment, then runs the tests. All of them should pass (codec, PHY with 2
+to 5 stations including half duplex, failover, merge, rejoin, lost samples and
+big buffers, the MAC with random storms, the MAC's radio stats, the slip watch
+and the buffer settings). Restart GNU Radio Companion afterwards; the
 blocks are in **[OFDMA Mesh]**.
 
 On macOS 26 and later the script builds with Apple's compiler and linker,
@@ -101,14 +102,18 @@ ofdma_station.py --id 0 --radio real --uri ip:192.168.1.10 --mac
 ofdma_station.py --id 1 --radio real --uri ip:192.168.1.11 --mac
 ```
 
-A suggested start (not yet tried on real E200s): the radios a few metres
-apart, TX attenuation 10 dB, RX gain 40 dB. Watch the console: every station
+A suggested start: the radios a few metres apart, TX attenuation 10 dB, RX
+gain 40 dB (the defaults). Watch the console: every station
 should say `synced to 0` and hear the others well above 10 dB. Lower the TX
 attenuation (more power) for longer distances. The PHY link test
 (`--link-test` instead of `--mac`) shows the raw link quality without the MAC.
 
-IIO buffers default to TX 32768 and RX 16384 samples (`--tx-buffer`,
-`--rx-buffer`; `--buffer N` sets both). A `slip_watch` block reads the
+IIO buffers default to 32768 samples each way (`--tx-buffer`, `--rx-buffer`;
+`--buffer N` sets both). Smaller ones lose signal on a busy computer; 65536
+loses the least and adds up to 85 ms of loop delay, and the station then
+searches further for its own echo by itself. In GNU Radio Companion set the
+PHY's Max loop delay to 5 TX buffers plus 2 RX buffers when you change them.
+A `slip_watch` block reads the
 radio's underflow and overflow flags ten times a second; when samples are
 lost the PHY measures its loop delay again at once, and the status line shows
 `radio slips N, re-measured M`. `--realtime` asks for real-time scheduling.

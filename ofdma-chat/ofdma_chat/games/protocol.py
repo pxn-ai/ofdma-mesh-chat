@@ -3,11 +3,14 @@
 
 The station that opens a match hosts it. Everyone is one radio hop from the host
 and every transmission reaches every station, so the host sends each update once
-to "all" and players and spectators hear the same stream.
+and players and spectators hear the same stream. The MAC sends at the speed the
+weakest station addressed can take, so the arena's 30 snapshots a second go only to
+the stations in the match: a far one that is not part of it must not slow them down.
 
 Records go on port 5 in the chat wire format, each {"k": "g", "g": kind, "m": match}:
 
-    ann    host, unreliable every 2 s: game, state, seats, options, viewers
+    ann    host, unreliable every 2 s until a minute after the end: game, state,
+           seats, options, viewers
     join   anyone to host: take a seat (s >= 0) or watch (s = -1)
     leave  anyone to host
     rdy    player to host: ready or not
@@ -17,7 +20,8 @@ Records go on port 5 in the chat wire format, each {"k": "g", "g": kind, "m": ma
     do     Ludo player to host: roll, or move a token
     act    host to all: Ludo roll or move number n, with the board hash after it
     in     arena player to host: packed input, unreliable, 100 ms lifetime
-    snap   host to all: arena snapshot (delta against what everyone acknowledged)
+    snap   host to players and spectators: arena snapshot (delta against what
+           everyone acknowledged)
     ack    arena client to host: newest snapshot tick it decoded
     here   spectator to host every 4 s, for the viewer count
     sync   host to one station: everything a late joiner needs
@@ -41,6 +45,8 @@ from . import cores
 PORT_GAME = 5
 ANN_EVERY = 2.0
 GONE_AFTER = 10.0  # no word from a host this long: the match is gone
+ANN_ENDED = 60.0  # a finished match is announced this much longer, for whoever missed the end
+LIST_ENDED = 600.0  # and leaves the lists this long after its last announcement
 HERE_EVERY = 4.0
 VIEWER_TIMEOUT = 10.0
 AI_DELAY = 0.7  # Ludo AI thinks this long
@@ -56,6 +62,8 @@ RESYNC_AFTER = 2.0
 GAMES = ("ludo", "arena")
 SEATS = {"ludo": (2, 4), "arena": (2, 5)}
 TITLES = {"ludo": "Ludo", "arena": "Arena battle"}
+REPLAY_MIME = "application/x-ofdma-replay"
+REPLAY_INPUTS_MAX = 1 << 25  # bytes of arena inputs a replay may unpack to (15 hours of play)
 
 
 def _rec(kind, mid, **kw):
@@ -101,6 +109,7 @@ class Host:
         self.seats = [[None, False, False] for _ in range(players)]
         self.seats[0] = [mgr.engine.iid, False, True]
         self.spectators = {}  # iid -> last heard
+        self.at = {}  # iid -> station this person last wrote from
         self.state = "lobby"
         self.next_ann = 0.0
         self.core = None
@@ -114,6 +123,7 @@ class Host:
         self.history = collections.OrderedDict()  # tick -> Arena
         self.last_full = -FULL_EVERY
         self.result = None
+        self.ended_at = None
         self.ver = 1  # lobby version: seat tables and options can arrive out of order
         self.left = set()  # seats whose player left mid-match (AI plays on)
 
@@ -131,9 +141,18 @@ class Host:
         self.mgr.broadcast(ann, reliable=reliable, lifetime=None if reliable else 1.0)
         self.next_ann = self.mgr.clock() + ANN_EVERY
 
-    def viewers(self):
+    def watching(self):
         now = self.mgr.clock()
-        return sum(1 for t in self.spectators.values() if now - t < VIEWER_TIMEOUT)
+        return [iid for iid, t in self.spectators.items() if now - t < VIEWER_TIMEOUT]
+
+    def viewers(self):
+        return len(self.watching())
+
+    def audience(self):
+        """The other stations that draw this match: people in a seat, and whoever watches."""
+        people = [s[0] for s in self.seats if s[0] is not None and not s[1]] + self.watching()
+        station_of = self.mgr.engine.station_of
+        return sorted({self.at.get(i, station_of.get(i)) for i in people} - {None, self.mgr.engine.station})
 
     def progress(self):
         if self.core is None:
@@ -293,10 +312,13 @@ class Host:
         if old is None or t >= old[1]:
             self.inputs[seat] = (int(rec.get("p", 0)), t)
 
-    def on_ack(self, station, tick):
+    def on_ack(self, station, tick, iid=None):
+        now = self.mgr.clock()
         old = self.acks.get(station)
         if old is None or tick >= old[0]:
-            self.acks[station] = (tick, self.mgr.clock())
+            self.acks[station] = (tick, now)
+        if iid in self.spectators:  # it draws them, even if its last few "here" got lost
+            self.spectators[iid] = now
 
     def arena_tick(self, now):
         a = self.core
@@ -339,7 +361,7 @@ class Host:
         if base is None:
             self.last_full = a.tick
         data = cores.snap_encode(a, base)
-        self.mgr.broadcast(_rec("snap", self.id, d=data), reliable=False, lifetime=0.1)
+        self.mgr.broadcast(_rec("snap", self.id, d=data), reliable=False, lifetime=0.1, dests=self.audience())
         self.mgr.local_snapshot(self.id, data)
 
     # -------------------------------------------------------------- all games
@@ -356,11 +378,13 @@ class Host:
     def finish(self, result):
         self.state = "ended"
         self.result = result
+        self.ended_at = self.mgr.clock()
         end = _rec("end", self.id, res=result)
-        if self.game == "arena":
+        if self.game == "arena" and self.core is not None:
             end["d"] = cores.snap_encode(self.core)  # the final board, which every station must see
         self.mgr.broadcast(end, reliable=True)
-        self.mgr.save_replay(self)
+        if self.core is not None:  # a lobby closed before the start has nothing to replay
+            self.mgr.save_replay(self)
         self.announce(reliable=True)
 
     def tick(self, now):
@@ -369,7 +393,7 @@ class Host:
                 self.ludo_tick(now)
             else:
                 self.arena_tick(now)
-        if now >= self.next_ann:
+        if now >= self.next_ann and (self.state != "ended" or now - self.ended_at < ANN_ENDED):
             self.announce()
 
 
@@ -630,7 +654,8 @@ class Client:
     def tick(self, now):
         if self.info.game == "arena" and self.info.state == "playing":
             self.send_input()
-        if self.watching and now >= self.next_here and self.info.host_station is not None:
+        if (self.watching and self.info.state != "ended" and now >= self.next_here
+                and self.info.host_station is not None):
             self.next_here = now + HERE_EVERY
             if self.info.host_station != self.mgr.engine.station:
                 self.mgr.send(self.info.host_station, _rec("here", self.id, i=self.mgr.engine.iid),
@@ -658,6 +683,7 @@ class GameManager:
         self.matches = {}  # id -> MatchInfo
         self.hosting = {}  # id -> Host
         self.joined = {}  # id -> Client
+        self.over = collections.deque(maxlen=500)  # finished matches no longer in the list (chat cards ask)
         self.replays = {}  # id -> bytes
         self.replay_dir = replay_dir
         self.listeners = []
@@ -680,10 +706,11 @@ class GameManager:
             return self.engine.iid
         return self.engine.iid_at.get(station)
 
-    def broadcast(self, rec, reliable=True, lifetime=None):
+    def broadcast(self, rec, reliable=True, lifetime=None, dests="all"):
+        """Send a record to every station, or to a list of them, and to our own client."""
         self.stats["sent_" + rec["g"]] += 1
-        if self.engine.connected:
-            self.engine._send_records("all", [rec], port=PORT_GAME, reliable=reliable, lifetime=lifetime,
+        if self.engine.connected and dests:
+            self.engine._send_records(dests, [rec], port=PORT_GAME, reliable=reliable, lifetime=lifetime,
                                       frame=8000)
         self.on_record(rec, self.engine.station, local=True)
 
@@ -734,6 +761,8 @@ class GameManager:
             self.notify("matches" if new else "match", mid)
             return
         if host is not None:  # requests to the host
+            if sender is not None and not local:
+                host.at[sender] = src
             if g == "join" and sender is not None:
                 host.on_join(sender, src, int(r.get("s", -1)))
             elif g == "leave" and sender is not None:
@@ -745,7 +774,7 @@ class GameManager:
             elif g == "in":
                 host.on_input(src, r)
             elif g == "ack":
-                host.on_ack(src, int(r.get("t", 0)))
+                host.on_ack(src, int(r.get("t", 0)), sender)
             elif g == "here" and sender is not None and host.seat_of(sender) is None:
                 host.spectators[sender] = self.clock()
             elif g == "resync":
@@ -903,9 +932,8 @@ class GameManager:
     def share_replay(self, cid, mid):
         """Send a finished match's replay into a chat as a file."""
         data = self.replays[mid]
-        info = self.matches[mid]
-        return self.engine.send_file(cid, data, kind="file", name="%s replay.ofr" % (info.title or "match"),
-                                     mime="application/x-ofdma-replay")
+        return self.engine.send_file(cid, data, kind="file", mime=REPLAY_MIME,
+                                     name="%s replay.ofr" % (Replay(data).title or "match"))
 
     # -------------------------------------------------------------- clock
     def tick(self):
@@ -915,14 +943,14 @@ class GameManager:
         for c in list(self.joined.values()):
             c.tick(now)
         for mid, info in list(self.matches.items()):
-            if mid in self.hosting:
-                continue
-            if info.state != "ended" and now - info.seen > GONE_AFTER:
+            if info.state != "ended" and now - info.seen > GONE_AFTER and mid not in self.hosting:
                 info.state = "ended"
                 info.result = info.result or {"why": "host left"}
                 self.notify("ended", mid)
-            if info.state == "ended" and now - info.seen > 600 and mid not in self.joined:
+            if info.state == "ended" and now - info.seen > LIST_ENDED and mid not in self.joined:
                 del self.matches[mid]
+                self.hosting.pop(mid, None)
+                self.over.append(mid)
                 self.notify("matches", mid)
 
 
@@ -943,20 +971,43 @@ def replay_bytes(host):
 
 
 class Replay:
-    """A saved match, played again on the same core."""
+    """A saved match, played again on the same core. The file may come from another
+    station, so a damaged one raises ValueError: here, or from ludo() or arena() when an
+    option or a move turns out not to fit the game."""
 
     def __init__(self, data):
         if data[:4] != b"OFR1":
             raise ValueError("not a match replay")
-        self.r = wire.unpackb(data[4:])
-        self.game = self.r["gm"]
-        self.seats = self.r["seats"]
+        self.r = r = wire.unpackb(data[4:])
+        try:
+            self.game = r["gm"]
+            self.title = str(r.get("nm") or "")[:200]
+            self.opts = {str(k): int(v) for k, v in r["opt"].items()}
+            self.seats = [[None if iid is None else int(iid), bool(ai), bool(ready)] for iid, ai, ready in r["seats"]]
+            lo, hi = SEATS[self.game]
+            fits = lo <= len(self.seats) <= hi and all(0 <= (s[0] or 0) < 1 << 63 for s in self.seats)
+            if self.game == "ludo":
+                self.log = [(int(roll), int(token)) for roll, token in r["log"]]
+            else:
+                self.seed = int(r["seed"])
+                self.packed = r["in"]
+                fits = fits and isinstance(self.packed, bytes)
+        except (KeyError, TypeError, AttributeError, OverflowError) as e:
+            raise ValueError("damaged match replay") from e
+        if not fits:
+            raise ValueError("damaged match replay")
+
+    def _options(self, make, **kw):
+        try:
+            return make(**dict(self.opts, players=len(self.seats), **kw))
+        except (KeyError, TypeError) as e:
+            raise ValueError("the replay uses options this version does not know") from e
 
     def ludo(self):
         """Every board, from the start to the end."""
-        g = cores.Ludo(cores.ludo_options(**dict(self.r["opt"], players=len(self.seats))))
+        g = cores.Ludo(self._options(cores.ludo_options))
         yield g
-        for roll, token in self.r["log"]:
+        for roll, token in self.log:
             if roll:
                 g.roll(roll)
             else:
@@ -965,11 +1016,16 @@ class Replay:
 
     def arena(self):
         """Every tick's state, from the start to the end."""
-        n = len(self.seats)
         ai = sum(1 << i for i, s in enumerate(self.seats) if s[1])
-        a = cores.Arena(cores.arena_options(**dict(self.r["opt"], players=n, ai_mask=ai)), self.r["seed"])
+        a = cores.Arena(self._options(cores.arena_options, ai_mask=ai), self.seed)
+        z = zlib.decompressobj()
+        try:
+            flat = z.decompress(self.packed, REPLAY_INPUTS_MAX)
+        except zlib.error as e:
+            raise ValueError("damaged match replay") from e
+        if not z.eof or len(flat) % 20:  # cut short, or far too long
+            raise ValueError("damaged match replay")
         yield a
-        flat = zlib.decompress(self.r["in"])
         for k in range(0, len(flat), 20):
             packed = [int.from_bytes(flat[k + 4 * i:k + 4 * i + 4], "little", signed=True) for i in range(5)]
             a.step(packed)

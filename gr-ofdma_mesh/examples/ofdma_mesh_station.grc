@@ -246,7 +246,7 @@ blocks:
   parameters:
     affinity: ''
     alias: ''
-    buffer_size: '16384'
+    buffer_size: '32768'
     comment: ''
     fc: fc
     fs: fs
@@ -280,7 +280,7 @@ blocks:
     fc: fc
     half_duplex: half_duplex
     listen_time: '1.0'
-    max_echo_delay: '196608'
+    max_echo_delay: '229376'
     maxoutbuf: '0'
     minoutbuf: '0'
     station_id: station_id

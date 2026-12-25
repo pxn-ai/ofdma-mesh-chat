@@ -9,8 +9,8 @@ GNU Radio flowgraph (or Fake Air) as its own program.
 ## Needs
 
 - Python 3.10 or newer
-- PySide6 6.8 or newer (`pip install PySide6`)
-- pyzmq (RadioConda already has it)
+- PySide6 6.8 or newer, pyzmq and numpy: `python3 -m pip install -r requirements.txt`
+  (RadioConda already has the last two)
 
 ## Run it
 
@@ -38,5 +38,6 @@ new group, Ctrl/Cmd+I chat info, Ctrl/Cmd+, settings, Esc closes the chat.
 ```
 python3 tests/test_wire.py        # message encoding
 python3 tests/test_engine.py      # sync, groups, files, random storms
+python3 tests/test_app_files.py   # pictures, shared replays, group colours (needs PySide6)
 python3 tests/test_app_smoke.py   # every screen off screen, fails on any QML warning (needs PySide6)
 ```

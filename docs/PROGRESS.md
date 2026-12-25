@@ -1,14 +1,14 @@
 # OFDMA mesh chat: progress
 
-Last updated 17 Dec 2026.
+Last updated 24 Dec 2026.
 
 ## Where things stand
 
 | Step | Status |
 |---|---|
-| 1. Modem, MAC and Fake Air | Done in simulation. Not yet tried on real E200s. |
+| 1. Modem, MAC and Fake Air | Done in simulation. First runs with two E200s on 17 Dec; more radios and full duplex still to try on air. |
 | 2. Chat app with calls and files | Done except group calls (so the "5-way call" check is open). |
-| 3. Game Hub with Ludo and arena battle | Built and tested in the cloud on simulated stations (13 Dec). Fake Air and radio runs still to do on the Mac. |
+| 3. Game Hub with Ludo and arena battle | Built and tested in the cloud on simulated stations (13 Dec) and over Fake Air (24 Dec). Radio runs still to do. |
 | 4. Customization, hardening, packaging | Not started (theme editor and 8 themes already exist from Step 2). |
 
 ## Step 1 results
@@ -122,10 +122,26 @@ Last updated 17 Dec 2026.
 - Tests, all passing in the cloud: ctest 13/13, chat tests wire, engine, calls, radio, `test_app_smoke` offscreen, `e2e_fake_air.py` with 5 stations (262 messages, no problems), and a 2-station half-duplex MAC run with station 0 killed and restarted (no problems). Game tests were not rerun (no game code changed). The slip watch could not be tried against a real E200 register in the cloud.
 - Still to check on radios: rebuild on both PCs, run with the new defaults (no `--buffer`), keep the Ubuntu laptop plugged in, and watch for `radio TX underflow` / `radio RX overflow` lines followed by `loop delay measured`. If the SNR still drops at close range, try `--rx-gain 30 --tx-att 20`.
 
+## Fixes from the December review
+
+**24 Dec, cloud** (from a review of main on 23 Dec: every problem was reproduced first, and each fix has a test that fails without it)
+- Arena: the host sent its snapshots to every station in range, and the MAC sends at the speed of the weakest station addressed. One bystander with a poor link (about 5 dB) took a match from 30 pictures a second to between 0 and 4. They now go only to the match's players and watchers.
+- Finished matches: announced every 2 s until the host closed the app (six of them: 3 packets a second, half an hour later). Now for one more minute; they leave the lists ten minutes after that. Closing an arena lobby before the start no longer fails.
+- Replays shared into a chat can be played by everyone who gets them, from the message. A damaged file is refused, or stops at its last good board.
+- Files up to 64 kB are sent along with their message, but receivers threw them away, or asked for pictures and voice notes a second time at once. They now keep them: a 30 kB picture to four stations now puts 30 kB on the air instead of 151 kB.
+- Phone photos arrive the right way up, and see-through pictures stay PNGs instead of getting a black background.
+- Groups keep their colour when the app starts again.
+- IIO buffers of 65536 samples work: the PHY's history follows from the loop delay search range. Before, the loop delay was measured wrong from about 200000 samples on.
+- The RX buffer defaults to 32768 samples, like TX. Receiving on the MacBook for a minute at each size lost 3 s of signal with 8192, 1.2 s with 16384, 0.08 s with 32768 and nothing with 65536.
+- `ofdma-chat/requirements.txt`: the README's install line left out numpy, so the app did not start.
+- Games over Fake Air with the real modem and MAC, four stations (host, player, watcher, bystander; a script outside the repo): arena 30.0 pictures a second at the player and the watcher with strong links, and 20.8 with the bystander at the edge of reach, which switches the network to half duplex (3.6 before the fix). Ludo: 71 moves in 12 s, every board the same.
+- Tests, all passing in the cloud: ctest 15/15 (new `qa_phy_big_buffers` and `qa_buffers`), chat tests wire 3/3, engine 12/12, calls 8/8, radio 9/9, game bindings 3/3, games 10/10, new `test_app_files` 4/4 and `test_requirements`, 50 more random storms, `test_app_smoke` offscreen (97 s), and `e2e_fake_air.py` with 5 stations (269 messages, no problems, voice call 86 ms mouth to ear).
+- Still to check on radios: rebuild on both PCs, start them without `--buffer` and watch the loop delay and the `radio RX overflow` lines.
+
 ## Known gaps
 
-- Real E200 on-air test not done (Step 1's last check).
-- Game Hub not yet run over Fake Air with the real MAC or on radios.
+- On real E200s only two radios have run so far, in half duplex (17 Dec). Three or more, full duplex, calls, files and games are still to try.
+- Game Hub not yet run on radios.
 - The arena screen draws the newest snapshot; smoothing other vehicles 100 ms behind is written but not used on screen.
 - Group calls not built, so the 5-way call check is open; also push-to-talk and video.
 - Chat folders and end-to-end encryption not built.
@@ -135,10 +151,11 @@ Last updated 17 Dec 2026.
 
 ## Next steps
 
-1. On the Mac: build the game cores (`games/core/build.sh`) and run the game tests and app there.
-2. On the Mac: 5-station Ludo and arena matches over Fake Air with the real MAC and a mid-match spectator (extend `tests/e2e_fake_air.py`).
-3. On the Mac: watch a match on one station while others play, to check the spectator views and the 3D look (and its speed) on a real screen.
-4. Real E200 test, then group calls, then Step 4.
+1. On both PCs: rebuild the radio module and run the two E200s again with the default buffers.
+2. On the Mac: build the game cores (`games/core/build.sh`) and run the game tests and app there.
+3. Add Ludo and arena matches with 5 stations and a mid-match spectator to `tests/e2e_fake_air.py` (so far a script outside the repo runs them with 4).
+4. On the Mac: watch a match on one station while others play, to check the spectator views and the 3D look (and its speed) on a real screen.
+5. On E200s: three or more radios, full duplex, calls, files and games. Then group calls, then Step 4.
 
 ## How to build and test
 
@@ -147,7 +164,7 @@ On the Mac, in a terminal:
 ```
 source ~/radioconda/bin/activate     # wherever RadioConda is installed
 cd gr-ofdma_mesh
-./build.sh                      # builds, installs into RadioConda, runs the 8 test suites
+./build.sh                      # builds, installs into RadioConda, runs the tests
 ```
 
 On Ubuntu with RadioConda:
@@ -174,6 +191,10 @@ Chat tests and app:
 cd ofdma-chat
 python3 tests/test_wire.py
 python3 tests/test_engine.py
+python3 tests/test_calls.py
+python3 tests/test_radio.py
+python3 tests/test_requirements.py
+python3 tests/test_app_files.py      # needs PySide6
 python3 tests/test_app_smoke.py      # needs PySide6
 python3 tests/e2e_fake_air.py        # real MAC over Fake Air (needs the built module)
 ```

@@ -15,6 +15,7 @@
  *     --stats-json FILE (write station 0's receive statistics of the measurement window)
  *     --rx-delay I:N (N extra samples of receive latency at station I, like a big
  *               IIO buffer: its loop delay grows by N)
+ *     --max-echo N (loop delay search range in samples, as big IIO buffers need)
  *     --late I:T (station I is switched off until T seconds)
  *     --rx-jump I:T:N (at T, station I's receive stream is delayed by N samples, or
  *       skips -N samples: like a TX underflow or an RX overflow on a real radio)
@@ -76,6 +77,7 @@ struct options {
     std::map<int, double> hd_on;     // station -> asks for half duplex from (s)
     struct jump_t { int i; double t; int n; };
     std::vector<jump_t> jumps;       // receive stream shifts (sample drops/inserts)
+    int max_echo = -1;               // loop delay search range (-1 = the PHY's own)
     double slip_report = -1;         // report each jump to the PHY this many seconds later
 };
 
@@ -162,6 +164,8 @@ int main(int argc, char** argv)
             o.agc_dbfs = std::atof(next());
         else if (s == "--bits")
             o.adc_bits = std::atoi(next());
+        else if (s == "--max-echo")
+            o.max_echo = std::atoi(next());
         else if (s == "--stats-json")
             o.stats_json = next();
         else if (s == "--rx-delay") {
@@ -268,6 +272,8 @@ int main(int argc, char** argv)
         pc.station_id = i;
         pc.half_duplex = o.hd;
         pc.image_cancel = !o.no_wl;
+        if (o.max_echo >= 0)
+            pc.max_echo_delay = o.max_echo;
         phy.emplace_back(new phy_core(pc));
     }
 

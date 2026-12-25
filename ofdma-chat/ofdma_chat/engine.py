@@ -53,6 +53,7 @@ FILE_WINDOW = 8  # chunks asked for at once
 FILE_RETRY = 5.0
 AUTO_DOWNLOAD = 2 << 20  # images and voice notes up to this size load by themselves
 PUSH_LIMIT = 64 << 10  # attachments up to this size are pushed with the message
+EARLY_CHUNKS = 16  # keep this many pushed chunks whose message has not come yet
 GROUP_TEXT_MAX = 512
 CLOCK_SKEW_MAX = 300.0  # stamps further ahead of our clock do not move our hybrid clock
 
@@ -114,6 +115,7 @@ class ChatEngine:
         self.read_out = collections.defaultdict(dict)  # iid -> {chat: ts}
         self.pull_due = {}  # iid -> time to pull
         self.fetch = {}  # fid -> {"chat", "origin", "n", "asked": {ix: t}, "from": [iids], ...}
+        self.early = collections.deque(maxlen=EARLY_CHUNKS)  # pushed chunks that came before their message
         self.serve = collections.defaultdict(set)  # (fid, station) -> chunk indices asked
         self.next_presence = 0.0
         self.next_status = 0.0
@@ -403,7 +405,9 @@ class ChatEngine:
             return 1.0, True, b["path"]
         return len(b["have"]) / max(1, b["chunks"]), False, None
 
-    def download(self, cid, origin, n):
+    def download(self, cid, origin, n, pushed=False):
+        """Get a message's file. pushed: it was sent along with the message, so ask only
+        for the parts that have not come after FILE_RETRY."""
         m = self.store.message(cid, origin, n)
         if not m or not m["att"]:
             return
@@ -412,14 +416,18 @@ class ChatEngine:
         if st and st["complete"]:
             return
         if a["f"] not in self.fetch:
-            self.fetch[a["f"]] = {"chat": cid, "origin": origin, "size": int(a["sz"]), "asked": {},
+            nc = self._nchunks(int(a["sz"]))
+            asked = dict.fromkeys(range(nc), self.clock()) if pushed else {}
+            self.fetch[a["f"]] = {"chat": cid, "origin": origin, "size": int(a["sz"]), "asked": asked,
                                   "src": 0, "since": self.clock(), "mime": a.get("mi", ""),
                                   "name": a.get("nm", "")}
             if not st:
-                nc = self._nchunks(int(a["sz"]))
                 self.store.put_blob(a["f"], int(a["sz"]), nc, set(), self._blob_path(a["f"], True), False,
                                     a.get("mi", ""), a.get("nm", ""))
             self.store.want_blob(a["f"], cid, origin, n)
+            for r in [r for r in self.early if r["f"] == a["f"]]:
+                self.early.remove(r)
+                self._on_file_chunk(r, None)
         self._notify("file", a["f"])
 
     # ================================================================== main loop
@@ -647,8 +655,11 @@ class ChatEngine:
             if origin != self.iid:
                 self._notify("incoming", cid, origin, n)
                 a = m["att"]
-                if a and a.get("f") and kind in ("image", "voice") and int(a.get("sz", 0)) <= self.auto_download:
-                    self.download(cid, origin, n)
+                if a and a.get("f"):
+                    size = int(a.get("sz", 0))
+                    pushed = live and size <= PUSH_LIMIT
+                    if size <= self.auto_download if kind in ("image", "voice") else pushed:
+                        self.download(cid, origin, n, pushed=pushed)
             return
         if typ == "group":
             if chat_kind(cid) == "group":
@@ -1340,7 +1351,8 @@ class ChatEngine:
         st = self.fetch.get(fid)
         if b is None:
             if st is None:
-                return  # nobody asked for it (pushed with a message we do not have yet)
+                self.early.append(r)  # pushed, and its message is still on its way
+                return
             path = self._blob_path(fid, True)
             b = {"fid": fid, "size": size, "chunks": nc, "have": set(), "path": path,
                  "mime": st.get("mime", ""), "name": st.get("name", "")}

@@ -36,7 +36,7 @@ struct OFDMA_MESH_API phy_config {
     bool allow_coordinator = true;
     bool half_duplex = false;    //!< ask for half duplex (the whole network switches)
     int echo_delay = -1;         //!< known loop delay in samples, -1 = measure
-    int max_echo_delay = 196608; //!< echo search range in samples
+    int max_echo_delay = 229376; //!< echo search range in samples (sets the history kept)
     int fft_backoff = 4;         //!< FFT window starts this many samples into the CP
     double listen_time = 1.0;    //!< seconds of listening before becoming coordinator
     double listen_stagger = 0.5; //!< extra seconds per station id

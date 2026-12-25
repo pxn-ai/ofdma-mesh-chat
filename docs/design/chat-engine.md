@@ -24,9 +24,9 @@ Code: `ofdma-chat/ofdma_chat/` (engine.py, wire.py, store.py, mac_client.py, loo
 | 2 live | presence every 3 s (gone after 10 s), typing every 2 s (shown 5 s) | unreliable |
 | 3 file | blobs in 16 kB chunks, 8 asked at once, resumable, from the sender or any member that has them | reliable |
 | 4 voice | call audio (see voice-calls.md) | unreliable, 150 ms lifetime |
-| 5 game | planned for Step 3 (see game-hub.md) | both |
+| 5 game | matches of the Game Hub (see game-hub.md) | both |
 
-- Attachments up to 64 kB are pushed with the message; images and voice notes up to 2 MB download by themselves; bigger files on request.
+- Attachments up to 64 kB are pushed with the message, and receivers keep them, also when a chunk comes before its message; they ask only for chunks that have not come after 5 s. Images and voice notes up to 2 MB download by themselves; bigger files on request.
 - Files are content addressed (`fid` = hash), so any member that has one can serve it.
 
 ## Wire format
@@ -55,4 +55,4 @@ Single-threaded: call `tick()` every 20 to 50 ms. Listeners get `(kind, *args)` 
 
 ## Tests
 
-`ofdma-chat/tests`: wire 3/3, engine 11/11 (offline catch-up, edits in any order, groups, files from any member...), calls 8/8, app smoke test, `e2e_fake_air.py` (real MAC + Fake Air, 3 or 5 stations).
+`ofdma-chat/tests`: wire 3/3, engine 12/12 (offline catch-up, edits in any order, groups, files from any member...), calls 8/8, app smoke test, `e2e_fake_air.py` (real MAC + Fake Air, 3 or 5 stations).
